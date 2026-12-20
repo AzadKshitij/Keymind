@@ -14,7 +14,7 @@ name = "kb_window"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
 kb-service = { path = "../kb-service" }
 kb-ui = { path = "../kb-ui" }
-rfd = "0.17"
+rfd = "0.18"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
