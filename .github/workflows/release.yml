@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p keymind
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "keymind-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target/release/keymind.exe, LICENSE, NOTICE, THIRD_PARTY_LICENSES.md, README.md $name
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File "$name.zip.sha256" -Encoding ascii
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" keymind-*.zip keymind-*.zip.sha256 --title "Keymind ${{ github.ref_name }}" --generate-notes --notes "The executable is not code-signed, so Windows SmartScreen may warn. Models by makes-sense (Apache-2.0), see NOTICE."

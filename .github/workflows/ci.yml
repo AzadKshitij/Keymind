@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows build and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the program
+        run: cargo build --release -p keymind
+      - name: Test (everything except the tests that start the real tray)
+        run: cargo test --release --workspace --exclude keymind
+      - name: Test the program's own unit tests
+        run: cargo test --release -p keymind --lib --bins
+      - name: Clippy (errors only; older style warnings are known)
+        run: cargo clippy --workspace --all-targets --release -- --cap-lints warn
+
+  other-platforms:
+    name: Build check on ${{ matrix.os }} (experimental)
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Engine tests (no window system needed)
+        run: cargo test --release -p kb-core -p kb-ffi
+      - name: Build everything
+        run: cargo build --release --workspace
+
+  licenses:
+    name: Dependency licences and advisories
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
