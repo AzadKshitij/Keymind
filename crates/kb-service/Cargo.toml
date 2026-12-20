@@ -1,0 +1,20 @@
+[package]
+name = "kb-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The engine as a service inside the main program: the loopback server, the client link, the settings file, start at login"
+
+[lib]
+name = "kb_service"
+
+[dependencies]
+kb-core = { path = "../kb-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Registry"] }

@@ -1,0 +1,60 @@
+Keymind
+Copyright 2026 Azad Kshitij
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+------------------------------------------------------------------------------
+Model weights and word list: made by makes-sense, not by this project
+------------------------------------------------------------------------------
+
+The language models in models/ (s0.kbm and s4.kbm) are derived from
+"makes-sense/keyboard-36kb" by makes-sense, made for the White Circle Halo
+Competition:
+
+    https://huggingface.co/makes-sense/keyboard-36kb      (Apache License 2.0)
+
+  * s0.kbm   the 35,856-parameter character-level model (the "36 KB" model),
+             from model-8bit/ in that repository
+  * s4.kbm   the 3.55M-parameter sibling ("S4 balanced", shown in the app as
+             the large model), from larger/s4-balanced/ in that repository
+  * both embed the 15,000-word list (packed/words.txt) and the authors' tuned
+    decision rules (rules-tune-report.json) from the same repository
+
+The decision rules and the keyboard behaviour that the Rust core reproduces are
+a port of the authors' reference code:
+
+    https://github.com/narasim-teja/halo/tree/work   (the makes_sense/ folder)
+
+The authors' teacher model, training data and benchmark are separate works:
+
+    https://huggingface.co/makes-sense/keyboard-gemma4-e2b
+    https://huggingface.co/datasets/makes-sense/keyboard-train
+    https://huggingface.co/datasets/makes-sense/keyboard-eval
+
+CHANGES MADE (Apache License 2.0, section 4(b)): the weights were not retrained.
+They were repacked from safetensors into the single-file ".kbm" format
+(int8 weights with one scale per tensor; every tensor is exactly representable
+that way, so the values are unchanged), together with the word list and the
+decision rules. The conversion script is tools/convert/export_kbm.py; the
+models/MODELS.md file lists the input and output SHA-256 hashes.
+
+The names of the original authors, "Halo" and "White Circle" are used only to
+say where the model comes from. They do not mean that those parties endorse
+or are connected with Keymind.
+
+------------------------------------------------------------------------------
+Hinglish seed list
+------------------------------------------------------------------------------
+
+models/hinglish_seed.txt is a short list of common romanised-Hindi words,
+written by hand for this project (Apache License 2.0).
+
+------------------------------------------------------------------------------
+Third-party software
+------------------------------------------------------------------------------
+
+Keymind is built with open source Rust crates (egui/eframe, winit, tray-icon,
+the windows crate, rfd and others). Their licences, and the licences of the
+fonts that egui embeds (Hack, Ubuntu Light, Noto Emoji, emoji-icon-font), are
+listed in THIRD_PARTY_LICENSES.md. Windows' own Segoe UI is read from the
+system at run time and is not distributed with this project.

@@ -1,0 +1,11 @@
+[package]
+name = "kb-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The look of Keymind: colours, widgets and pages, with no engine in them (shown by kb-gallery, used by the app)"
+
+[dependencies]
+egui = "0.38.1"

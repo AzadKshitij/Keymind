@@ -1,0 +1,24 @@
+# build output
+/target/
+
+# the converter's downloaded upstream files and Python caches
+/tools/convert/.upstream/
+__pycache__/
+*.pyc
+.venv/
+
+# personal data written by the app while testing
+user_lexicon.txt
+user_lexicon.json
+settings.json
+daemon.json
+excluded_programs.txt
+
+# editor and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# local test and screenshot scratch
+/scratch/

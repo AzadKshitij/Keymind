@@ -1,0 +1,20 @@
+[package]
+name = "kb-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The one window of Keymind (Try it, Settings, About); run by the main program as `--window`"
+
+[lib]
+name = "kb_window"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+kb-service = { path = "../kb-service" }
+kb-ui = { path = "../kb-ui" }
+rfd = "0.17"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["eframe"] }

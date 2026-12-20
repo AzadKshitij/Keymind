@@ -1,0 +1,29 @@
+[package]
+name = "keymind"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Keymind, a mind that lives in the keys: ONE program that runs as the tray (default), the window (--window), or asks the running tray to do something (--quit)"
+build = "build.rs"
+
+[[bin]]
+name = "keymind"
+path = "src/main.rs"
+
+[dependencies]
+kb-service = { path = "../kb-service" }
+kb-ui = { path = "../kb-ui" }
+kb-window = { path = "../kb-window" }
+kb-sys = { path = "../kb-sys" }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = "0.28.0"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+kb-service = { path = "../kb-service" }

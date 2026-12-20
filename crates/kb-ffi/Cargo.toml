@@ -1,0 +1,15 @@
+[package]
+name = "kb-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "C interface to kb-core for the OS integration layers"
+
+[lib]
+name = "kbffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+kb-core = { path = "../kb-core" }

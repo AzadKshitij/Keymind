@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. **Never paste anything you typed into a password box.** Security problems: use the private
+        "Report a vulnerability" link on the Security tab instead of this form.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Program or text box where it happened
+      description: For example Notepad, Chrome (which site), Word, Slack
+  - type: input
+    id: os
+    attributes:
+      label: Windows (or other OS) version
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Model
+      options: [Large 3.5 MB, Small 36 KB]
+  - type: checkboxes
+    id: settings
+    attributes:
+      label: Settings that were on
+      options:
+        - label: Suggest in all apps
+        - label: Ghost text
+        - label: Predict next words
+        - label: Show 3 suggestions
+        - label: Autocorrect
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open Notepad  2. Type 'see you tomo'  3. ..."

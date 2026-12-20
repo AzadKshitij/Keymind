@@ -1,0 +1,11 @@
+* text=auto
+*.kbm binary
+*.png binary
+*.ico binary
+*.json text eol=lf
+*.rs text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+models/hinglish_seed.txt -text
