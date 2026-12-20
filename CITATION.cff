@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use Keymind, please cite it, and please also credit the original model by makes-sense (see references)."
+title: "Keymind: a mind that lives in the keys"
+type: software
+authors:
+  - family-names: Kshitij
+    given-names: Azad
+license: Apache-2.0
+version: 0.1.0
+date-released: 2026-12-20
+abstract: >-
+  Keymind is a typing-suggestion engine that runs entirely on your own computer: a tiny native Rust program
+  (no machine-learning framework) that completes words, predicts next words and fixes typos in any text box.
+references:
+  - type: software
+    title: "makes-sense keyboard (keyboard-36kb)"
+    authors:
+      - name: "makes-sense"
+    url: "https://huggingface.co/makes-sense/keyboard-36kb"
+    license: Apache-2.0
+    notes: "The language models Keymind runs are the published weights of this model, repacked into the .kbm format."

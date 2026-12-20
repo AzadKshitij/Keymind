@@ -1,0 +1,20 @@
+[workspace]
+members = [
+    "crates/kb-core", "crates/kb-cli", "crates/kb-ffi", "crates/kb-service", "crates/kb-sys",
+    "crates/kb-ui", "crates/kb-gallery", "crates/kb-window", "crates/keymind",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["Azad Kshitij"]
+repository = "https://github.com/AzadKshitij/Keymind"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = false

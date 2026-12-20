@@ -1,0 +1,18 @@
+[package]
+name = "kb-gallery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "TEST ONLY: shows every component of the app's interface on one page, like a storybook. Not part of the app."
+publish = false
+
+[[bin]]
+name = "kb-gallery"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+kb-ui = { path = "../kb-ui" }
+png = "0.17"

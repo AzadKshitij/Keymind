@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: About the models (how they were trained, their quality)
+    url: https://huggingface.co/makes-sense/keyboard-36kb
+    about: The models were made by makes-sense; questions about them belong with the original authors.

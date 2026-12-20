@@ -1,0 +1,15 @@
+[package]
+name = "kb-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "kb"
+path = "src/main.rs"
+
+[dependencies]
+kb-core = { path = "../kb-core" }
+serde_json = "1"
