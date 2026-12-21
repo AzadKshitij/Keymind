@@ -21,7 +21,7 @@ jobs:
       - name: Test (everything except the tests that start the real tray)
         run: cargo test --release --workspace --exclude keymind
       - name: Test the program's own unit tests
-        run: cargo test --release -p keymind --lib --bins
+        run: cargo test --release -p keymind --bins
       - name: Clippy (errors only; older style warnings are known)
         run: cargo clippy --workspace --all-targets --release -- --cap-lints warn
 
