@@ -30,9 +30,10 @@ use focus::Verdict;
 
 pub enum Ev {
     Key(Key),
-    /// the focus may have moved: follow nothing until the verdict arrives
-    Pending,
-    Focus(Verdict),
+    /// the focus may have moved: follow nothing until the verdict arrives (the number counts these events)
+    Pending(u64),
+    /// the verdict, and the number of the newest `Pending` it is good for
+    Focus(Verdict, u64),
     /// the engine has an answer
     Wake,
     /// corrections on or off
@@ -64,6 +65,12 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
     brain.set_autocorrect(autocorrect);
     brain.set_more(more);
     brain.set_words(words);
+    // After a click or a change of focus nothing is followed until the inspector has looked at the box, which can take a
+    // good while in a browser. Keys typed in the meantime are kept and replayed once the box is known to be a text box,
+    // or the first letters of a word would be missing from what is followed (and a correction would leave them behind).
+    let mut newest = 0u64;
+    let mut waiting = false;
+    let mut held: Vec<Key> = Vec::new();
     while let Ok(ev) = rx.recv() {
         let mut outs = match ev {
             Ev::Stop => break,
@@ -73,12 +80,28 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
             }
             Ev::More(on) => brain.set_more(on),
             Ev::Words(on) => brain.set_words(on),
+            Ev::Key(k) if waiting => {
+                if held.len() < 256 {
+                    held.push(k);
+                }
+                continue;
+            }
             Ev::Key(k) => brain.key(k),
-            Ev::Pending => {
+            Ev::Pending(n) => {
+                newest = n;
+                waiting = true;
                 focus::forget_caret();
                 brain.set_focus(false, false)
             }
-            Ev::Focus(v) => brain.set_focus(v.allowed, v.learn),
+            Ev::Focus(_, n) if n < newest => continue, // an answer for a look that is out of date; a newer one is coming
+            Ev::Focus(v, _) => {
+                waiting = false;
+                let mut o = brain.set_focus(v.allowed, v.learn);
+                for k in held.drain(..) {
+                    o.extend(brain.key(k));
+                }
+                o
+            }
             Ev::Wake => {
                 let mut all = Vec::new();
                 while let Ok(r) = link.try_recv() {

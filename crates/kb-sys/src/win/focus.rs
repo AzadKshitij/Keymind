@@ -6,15 +6,17 @@
 //! Until its verdict arrives, the worker follows nothing.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextRange, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, CUIAutomation, IAccessible, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTextRange, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, UIA_TextPatternId};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::Interface;
 
 use super::Ev;
 use super::hook::{LAST_CLICK_X, LAST_CLICK_Y};
@@ -239,16 +241,21 @@ fn caret_uia(uia: &IUIAutomation) -> Option<(i32, i32, i32)> {
             return None;
         }
         let r = sel.GetElement(0).ok()?;
-        // a caret is an empty range, which many programs give no rectangle for: use the character before it (the caret
-        // is at its right edge), or the one after it when the caret is at the very start
-        if let Some((l, t, _, h)) = first_rect(&r).filter(|r| r.3 > 0.0) {
-            return Some((l as i32, t as i32, (t + h) as i32));
-        }
+        // A caret is an empty range, and programs disagree about its rectangle: some give none, and Chrome's address bar
+        // gives a sliver at the *start of the box* wherever the caret is. The character before the caret always has an
+        // honest rectangle (the caret is at its right edge), so that comes first. The empty range's own rectangle is
+        // only used when there is no such character (the caret is at the start, or just after a line break).
         let before = r.Clone().ok()?;
         if before.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1).ok()? == -1 {
-            if let Some((l, t, w, h)) = first_rect(&before).filter(|r| r.3 > 0.0) {
-                return Some(((l + w) as i32, t as i32, (t + h) as i32));
+            let line_break = before.GetText(2).map(|t| String::from_utf16_lossy(&t).contains(['\r', '\n'])).unwrap_or(false);
+            if !line_break {
+                if let Some((l, t, w, h)) = first_rect(&before).filter(|r| r.3 > 0.0) {
+                    return Some(((l + w) as i32, t as i32, (t + h) as i32));
+                }
             }
+        }
+        if let Some((l, t, _, h)) = first_rect(&r).filter(|r| r.3 > 0.0) {
+            return Some((l as i32, t as i32, (t + h) as i32));
         }
         let after = r.Clone().ok()?;
         if after.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, 1).ok()? == 1 {
@@ -260,6 +267,32 @@ fn caret_uia(uia: &IUIAutomation) -> Option<(i32, i32, i32)> {
     }
 }
 
+/// Whether the foreground window belongs to a browser engine (Chrome, Edge, Electron apps).
+fn chromium_foreground() -> bool {
+    // SAFETY: writes into a local buffer
+    let class = unsafe {
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(GetForegroundWindow(), &mut buf);
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    };
+    class.starts_with("Chrome_WidgetWin")
+}
+
+/// The caret as the system's caret accessibility object reports it (screen pixels: x, top, bottom). Chrome keeps this
+/// one right, where its UI Automation text rectangles are not: once something has been using accessibility, the address
+/// bar answers every text range with a sliver at the start of the box, wherever the caret is.
+fn caret_msaa() -> Option<(i32, i32, i32)> {
+    // SAFETY: COM calls on the thread that initialised COM; every out value is a local
+    unsafe {
+        let mut acc: Option<IAccessible> = None;
+        AccessibleObjectFromWindow(GetForegroundWindow(), OBJID_CARET.0 as u32, &IAccessible::IID, &mut acc as *mut _ as *mut *mut core::ffi::c_void).ok()?;
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+        acc?.accLocation(&mut x, &mut y, &mut w, &mut h, &VARIANT::from(0i32)).ok()?;
+        // a caret that was never placed is reported at the origin with no height
+        (h > 0 && (x != 0 || y != 0)).then_some((x, y, y + h))
+    }
+}
+
 /// The caret tracker thread: after each change of the suggestion box, finds out where the caret really is and has the
 /// box move there, so the box follows the caret as you type.
 pub fn track(requests: Receiver<()>) {
@@ -267,17 +300,44 @@ pub fn track(requests: Receiver<()>) {
     // SAFETY: COM is initialised for this thread
     let uia: Option<IUIAutomation> = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok() };
     let Some(uia) = uia else { return };
-    while requests.recv().is_ok() {
+    // Browsers (Google Docs above all) report the caret a moment *after* a key was typed, so the first answer is often
+    // the position before the letter just typed. It is asked again a few times, and the box moves when the answer does.
+    const ASK_AT_MS: [u64; 4] = [0, 70, 180, 400];
+    let mut again = false;
+    loop {
+        if !again && requests.recv().is_err() {
+            return;
+        }
+        again = false;
         while requests.try_recv().is_ok() {}
-        match caret_uia(&uia) {
-            Some((x, top, bottom)) => {
-                CARET_X.store(x, Ordering::Relaxed);
-                CARET_TOP.store(top, Ordering::Relaxed);
-                CARET_BOTTOM.store(bottom, Ordering::Relaxed);
-                CARET_OK.store(true, Ordering::Release);
-                super::overlay::reposition();
+        let mut waited = 0;
+        for at in ASK_AT_MS {
+            if at > waited {
+                // a newer request (another key) starts the questions over
+                match requests.recv_timeout(Duration::from_millis(at - waited)) {
+                    Ok(()) => {
+                        again = true;
+                        break;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                waited = at;
             }
-            None => CARET_OK.store(false, Ordering::Release),
+            let found = if chromium_foreground() { caret_msaa().or_else(|| caret_uia(&uia)) } else { caret_uia(&uia) };
+            match found {
+                Some((x, top, bottom)) => {
+                    let moved = !CARET_OK.load(Ordering::Acquire) || CARET_X.load(Ordering::Relaxed) != x || CARET_TOP.load(Ordering::Relaxed) != top || CARET_BOTTOM.load(Ordering::Relaxed) != bottom;
+                    CARET_X.store(x, Ordering::Relaxed);
+                    CARET_TOP.store(top, Ordering::Relaxed);
+                    CARET_BOTTOM.store(bottom, Ordering::Relaxed);
+                    CARET_OK.store(true, Ordering::Release);
+                    if moved {
+                        super::overlay::reposition();
+                    }
+                }
+                None => CARET_OK.store(false, Ordering::Release),
+            }
         }
     }
 }
@@ -291,8 +351,10 @@ pub fn run(requests: Receiver<()>, worker: Sender<Ev>, excluded: Excluded) {
         // wait for the burst of events a focus change makes, then look once
         std::thread::sleep(Duration::from_millis(40));
         while requests.try_recv().is_ok() {}
+        // the count is read before looking: every focus event up to it is covered by this look
+        let seen = super::hook::PENDING_SEQ.load(Ordering::Acquire);
         let v = decide(&look(uia.as_ref()), &excluded);
-        if worker.send(Ev::Focus(v)).is_err() {
+        if worker.send(Ev::Focus(v, seen)).is_err() {
             return;
         }
     }

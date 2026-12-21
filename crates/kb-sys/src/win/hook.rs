@@ -6,7 +6,7 @@
 //! Backspace that undoes a correction)? Those two answers are read from atomic flags the worker keeps up to date.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -28,6 +28,9 @@ pub static UNDO_SWALLOW: AtomicBool = AtomicBool::new(false);
 /// where the user last clicked (screen coordinates), the best guess for the caret in programs that do not report one
 pub static LAST_CLICK_X: AtomicI32 = AtomicI32::new(0);
 pub static LAST_CLICK_Y: AtomicI32 = AtomicI32::new(0);
+
+/// counts the times the focus may have moved; the inspector reports the count its answer is good for
+pub static PENDING_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // the channels are set when the hooks start and cleared when they end, so that the library can be started again
 static TX: Mutex<Option<Sender<Ev>>> = Mutex::new(None);
@@ -58,6 +61,7 @@ pub fn reset() {
         f.store(false, Ordering::Release);
     }
     NAV_HELD.store(0, Ordering::Release);
+    PENDING_SEQ.store(0, Ordering::Release);
     LAST_CLICK_X.store(0, Ordering::Relaxed);
     LAST_CLICK_Y.store(0, Ordering::Relaxed);
 }
@@ -70,8 +74,9 @@ fn send(k: Key) {
 
 /// the focus may have moved to another box: follow nothing until the inspector has looked at it
 fn pending() {
+    let n = PENDING_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
     if let Some(tx) = locked(&TX).as_ref() {
-        let _ = tx.send(Ev::Pending);
+        let _ = tx.send(Ev::Pending(n));
     }
     if let Some(tx) = locked(&INSPECT).as_ref() {
         let _ = tx.send(());
@@ -230,6 +235,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
             let m = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
             LAST_CLICK_X.store(m.pt.x, Ordering::Relaxed);
             LAST_CLICK_Y.store(m.pt.y, Ordering::Relaxed);
+            // the caret moves: whatever was typed before the click no longer leads up to it
+            send(Key::Reset);
             pending();
         }
     }
