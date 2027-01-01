@@ -7,16 +7,16 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 Model weights and word list: made by makes-sense, not by this project
 ------------------------------------------------------------------------------
 
-The language models in models/ (s0.kbm and s4.kbm) are derived from
+The language models in models/ (k0.kbm and k4.kbm) are derived from
 "makes-sense/keyboard-36kb" by makes-sense, made for the White Circle Halo
 Competition:
 
     https://huggingface.co/makes-sense/keyboard-36kb      (Apache License 2.0)
 
-  * s0.kbm   the 35,856-parameter character-level model (the "36 KB" model),
+  * k0.kbm   the 35,856-parameter character-level model (the "36 KB" model),
              from model-8bit/ in that repository
-  * s4.kbm   the 3.55M-parameter sibling ("S4 balanced", shown in the app as
-             the large model), from larger/s4-balanced/ in that repository
+  * k4.kbm   the 3.55M-parameter sibling (shown in the app as the medium
+             model), from larger/s4-balanced/ in that repository
   * both embed the 15,000-word list (packed/words.txt) and the authors' tuned
     decision rules (rules-tune-report.json) from the same repository
 

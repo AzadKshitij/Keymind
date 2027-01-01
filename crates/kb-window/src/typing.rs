@@ -203,7 +203,9 @@ impl Typing {
                 self.set_caret(ctx, new_caret);
             }
         }
-        link.send(Job::Observe(committed));
+        // a rule fix can span earlier words; only the word just finished is learned
+        let word = committed.split_whitespace().last().unwrap_or("").to_string();
+        link.send(Job::Observe(word));
     }
 
     fn accept(&mut self, ctx: &egui::Context) {
@@ -257,7 +259,7 @@ impl Typing {
             self.undo = None;
         }
         if word_ended {
-            link.send(Job::Fix { ctx: self.chars_before_caret(300) });
+            link.send(Job::Fix { ctx: self.chars_before_caret(300), complete: self.caret <= 300 });
         } else if inserted.is_some() && self.text.chars().take(self.caret).last().is_some_and(|c| !is_word_char(c)) {
             // punctuation or a newline also ends a word: count it for the personal list
             let words: Vec<String> = self.chars_before_caret(60).rsplit(|c: char| !is_word_char(c)).filter(|w| !w.is_empty()).take(1).map(str::to_string).collect();

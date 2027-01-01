@@ -1,9 +1,10 @@
 //! The plain data the widgets show. No engine, no window system: the app fills these in, the gallery makes them up.
 
-/// which of the two models is used (named by size; "S0" and "S4" are internal names)
+/// which of the three models is used (named by size; "K0", "K4" and "K5" are internal names)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelChoice {
     Large,
+    Medium,
     Small,
 }
 
@@ -11,18 +12,20 @@ impl ModelChoice {
     pub fn name(self) -> &'static str {
         match self {
             ModelChoice::Large => "Large model",
+            ModelChoice::Medium => "Medium model",
             ModelChoice::Small => "Small model",
         }
     }
 
     pub fn size(self) -> &'static str {
         match self {
-            ModelChoice::Large => "3.5 MB",
+            ModelChoice::Large => "6.8 MB",
+            ModelChoice::Medium => "3.5 MB",
             ModelChoice::Small => "36 KB",
         }
     }
 
-    /// "Large model (3.5 MB)"
+    /// "Large model (6.8 MB)"
     pub fn label(self) -> String {
         format!("{} ({})", self.name(), self.size())
     }

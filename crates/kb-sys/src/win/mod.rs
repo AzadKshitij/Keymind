@@ -190,7 +190,7 @@ impl Running {
             let _ = wake_tx.send(Ev::Wake);
         });
         let link = if opts.embedded {
-            Link::local(Which::S4, paths::lexicon_path(), wake)
+            Link::local(Which::K5, paths::lexicon_path(), wake)
         } else {
             // the engine is hosted by this process (kb_service::Host); never start a separate program
             let mut o = RemoteOptions::new();

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kb_service::{Config, Host, HostOptions, Job, Link, RemoteOptions, Reply, Which, autostart};
+use kb_service::{Config, Host, HostOptions, Job, Link, Model, RemoteOptions, Reply, Which, autostart};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use winit::application::ApplicationHandler;
@@ -27,7 +27,7 @@ const QUIT_PATIENCE: Duration = Duration::from_millis(500);
 /// what a menu choice (or the self test) asks for
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
-    Model(bool),
+    Model(Model),
     Hinglish(bool),
     AllApps(bool),
     Login(bool),
@@ -57,6 +57,7 @@ struct Items {
     open: MenuItem,
     learned: MenuItem,
     large: CheckMenuItem,
+    medium: CheckMenuItem,
     small: CheckMenuItem,
     hinglish: CheckMenuItem,
     all_apps: CheckMenuItem,
@@ -120,7 +121,8 @@ impl App {
             status: item("Starting...", false),
             open: item("Open Keymind", true),
             learned: item("Open learned words", true),
-            large: check("Large model 3.5 MB", true, true),
+            large: check("Large model 6.8 MB", true, true),
+            medium: check("Medium model 3.5 MB", true, false),
             small: check("Small model 36 KB", true, false),
             hinglish: check("Hinglish words", true, true),
             all_apps: check("Suggest in all apps", cfg!(windows), false),
@@ -136,6 +138,7 @@ impl App {
             &items.learned,
             &sep(),
             &items.large,
+            &items.medium,
             &items.small,
             &items.hinglish,
             &items.all_apps,
@@ -147,8 +150,9 @@ impl App {
         self.ids = vec![
             (items.open.id().clone(), Act::OpenWindow),
             (items.learned.id().clone(), Act::OpenLearned),
-            (items.large.id().clone(), Act::Model(true)),
-            (items.small.id().clone(), Act::Model(false)),
+            (items.large.id().clone(), Act::Model(Model::Large)),
+            (items.medium.id().clone(), Act::Model(Model::Medium)),
+            (items.small.id().clone(), Act::Model(Model::Small)),
             (items.hinglish.id().clone(), Act::Hinglish(!self.cfg.hinglish)),
             (items.all_apps.id().clone(), Act::AllApps(!self.cfg.all_apps)),
             (items.login.id().clone(), Act::Login(!self.login_on)),
@@ -176,8 +180,9 @@ impl App {
         }
         if let Some(i) = &self.items {
             i.status.set_text(&line);
-            i.large.set_checked(self.cfg.large_model);
-            i.small.set_checked(!self.cfg.large_model);
+            i.large.set_checked(self.cfg.model == Model::Large);
+            i.medium.set_checked(self.cfg.model == Model::Medium);
+            i.small.set_checked(self.cfg.model == Model::Small);
             i.hinglish.set_checked(self.cfg.hinglish);
             i.all_apps.set_checked(self.sys.is_some());
             i.login.set_checked(self.login_on);
@@ -347,10 +352,10 @@ impl App {
 
     fn run(&mut self, a: Act, el: &ActiveEventLoop) {
         match a {
-            Act::Model(large) => {
-                self.cfg.large_model = large;
+            Act::Model(model) => {
+                self.cfg.model = model;
                 self.save();
-                self.link.send(Job::Switch(if large { Which::S4 } else { Which::S0 }));
+                self.link.send(Job::Switch(model.which()));
             }
             Act::Hinglish(on) => {
                 self.cfg.hinglish = on;
@@ -514,12 +519,16 @@ fn selftest(proxy: &EventLoopProxy<Ev>, shown: &Arc<Shown>) -> Result<(), String
     wait_until("the menu to show the large model", 5, || says("Large model"))?;
     println!("  engine up, menu says: {}", shown.status.lock().map(|s| s.clone()).unwrap_or_default());
 
-    click(Act::Model(false))?;
-    wait_until("the small model", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::S0))?;
+    click(Act::Model(Model::Medium))?;
+    wait_until("the medium model", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K4))?;
+    wait_until("the menu to show the medium model", 5, || says("Medium model"))?;
+    println!("  switched to the medium model, menu follows");
+    click(Act::Model(Model::Small))?;
+    wait_until("the small model", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K0))?;
     wait_until("the menu to show the small model", 5, || says("Small model"))?;
     println!("  switched to the small model, menu follows");
-    click(Act::Model(true))?;
-    wait_until("the large model again", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::S4))?;
+    click(Act::Model(Model::Large))?;
+    wait_until("the large model again", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K5))?;
 
     click(Act::Hinglish(false))?;
     wait_until("Hinglish words off", 10, || ask_engine(&observer).is_some_and(|(_, seed)| !seed))?;
@@ -529,14 +538,18 @@ fn selftest(proxy: &EventLoopProxy<Ev>, shown: &Arc<Shown>) -> Result<(), String
 
     // the window changes the settings file; the tray follows it
     let mut cfg = Config::load();
-    cfg.large_model = false;
+    cfg.model = Model::Small;
     cfg.save().map_err(|e| e.to_string())?;
     click(Act::Poll)?;
-    wait_until("the settings file's small model to reach the engine", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::S0))?;
-    cfg.large_model = true;
+    wait_until("the settings file's small model to reach the engine", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K0))?;
+    cfg.model = Model::Medium;
     cfg.save().map_err(|e| e.to_string())?;
     click(Act::Poll)?;
-    wait_until("the settings file's large model to reach the engine", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::S4))?;
+    wait_until("the settings file's medium model to reach the engine", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K4))?;
+    cfg.model = Model::Large;
+    cfg.save().map_err(|e| e.to_string())?;
+    click(Act::Poll)?;
+    wait_until("the settings file's large model to reach the engine", 15, || ask_engine(&observer).is_some_and(|(w, _)| w == Which::K5))?;
     println!("  a change of the settings file by another process reached the engine");
 
     // another learned-words file: the engine starts again on it and the clients find it

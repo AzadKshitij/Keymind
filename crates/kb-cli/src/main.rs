@@ -3,7 +3,7 @@
 //!   kb suggest  <model.kbm> "text so far"            what the keyboard would do with this text
 //!   kb parity   <model.kbm> <golden.json>             logits against the numpy engine
 //!   kb extras   <model.kbm> <ref_extras.json>         beam options / fix posterior / next letters against numpy
-//!   kb bench    <model.kbm> <project root> <s0|s4>    all 11,145 benchmark items against the Python outputs
+//!   kb bench    <model.kbm> <project root> <k0|k4>    all 11,145 benchmark items against the Python outputs
 //!   kb timing   <model.kbm> <project root>            latency and memory
 use kb_core::{FixStatus, Keyboard};
 use serde_json::Value;
@@ -97,7 +97,7 @@ fn cmd_suggest(model: &str, text: &str) {
         println!("   {:<18} chance {:.3}   {}", format!("{:?}", st.text), st.chance, if st.at_word_end { "word ends here" } else { "" });
     }
     let t = Instant::now();
-    let (opts, _) = kb.complete_options(text, 6);
+    let opts = kb.complete_options_only(text, 6);
     println!("options        ({:.1} ms)", t.elapsed().as_secs_f64() * 1000.0);
     for o in opts.iter().take(6) {
         println!("   {:<18} chance {:.3}   value {:+.2}", format!("{:?}", o.text), o.chance, o.value);
@@ -257,7 +257,7 @@ fn cmd_bench(model: &str, root: &str, key: &str) {
                     shown += 1;
                     println!("    mismatch {id}: context ...{:?}\n      rust {:?}   numpy {:?}   published {:?}", ctx.chars().rev().take(40).collect::<String>().chars().rev().collect::<String>(), out, refs.get(&id), published.get(&id));
                 }
-                if key == "s0" {
+                if key == "k0" {
                     pub_n += 1;
                     if published.get(&id) == Some(&out) {
                         pubs += 1;
@@ -347,7 +347,7 @@ fn cmd_timing(model: &str, root: &str) {
         kb.fix(&fixs[i % fixs.len()]);
     });
     timeit("complete_options, beam 6", 60, |i| {
-        kb.complete_options(&comp[i % comp.len()], 6);
+        kb.complete_options_only(&comp[i % comp.len()], 6);
     });
     timeit("next_letters", n, |i| {
         kb.next_letters(&comp[i % comp.len()], 3);

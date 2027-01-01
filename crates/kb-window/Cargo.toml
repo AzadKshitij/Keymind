@@ -11,7 +11,7 @@ description = "The one window of Keymind (Try it, Settings, About); run by the m
 name = "kb_window"
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 kb-service = { path = "../kb-service" }
 kb-ui = { path = "../kb-ui" }
 rfd = "0.17"

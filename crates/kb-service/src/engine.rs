@@ -12,8 +12,9 @@ use kb_core::{FixStatus, Keyboard, Lexicon};
 
 use crate::proto::{Choice, Fixed, Job, Reply, Which};
 
-static S0: &[u8] = include_bytes!("../../../models/s0.kbm");
-static S4: &[u8] = include_bytes!("../../../models/s4.kbm");
+static K0: &[u8] = include_bytes!("../../../models/k0.kbm");
+static K4: &[u8] = include_bytes!("../../../models/k4.kbm");
+static K5: &[u8] = include_bytes!("../../../models/k5.kbm");
 const SEED: &str = include_str!("../../../models/hinglish_seed.txt");
 
 /// where answers for one client go, and the newest request number it has made (older ones are not worth computing)
@@ -25,7 +26,12 @@ pub trait Sink: Send + Sync {
 pub type Msg = (Arc<dyn Sink>, Job);
 
 fn make_keyboard(which: Which, carry: Option<Lexicon>, lex_path: &PathBuf, seed_on: bool) -> Keyboard {
-    let mut kb = Keyboard::from_bytes(if which == Which::S0 { S0 } else { S4 }).expect("the compiled-in model is valid");
+    let bytes = match which {
+        Which::K0 => K0,
+        Which::K4 => K4,
+        Which::K5 => K5,
+    };
+    let mut kb = Keyboard::from_bytes(bytes).expect("the compiled-in model is valid");
     let mut lex = match carry {
         Some(l) => l,
         None => {
@@ -89,15 +95,15 @@ pub fn run_with(rx: Receiver<Msg>, which: Which, lex_path: PathBuf, seed_on: boo
                         continue;
                     }
                     let t = Instant::now();
-                    let opts = if quiet && !want_all { Vec::new() } else { kb.complete_options(&ctx, 6).0 };
+                    let opts = if quiet && !want_all { Vec::new() } else { kb.complete_options_only(&ctx, 6) };
                     let opts = opts.into_iter().map(|o| Choice { text: o.text, chance: o.chance, value: o.value }).collect();
                     let letters = kb.next_letters(&ctx, 3);
                     sink.send(Reply::Options { seq, opts, letters, ms: t.elapsed().as_secs_f64() * 1000.0 });
                 }
                 Job::Cancel { .. } => {} // the connection already acted on it
-                Job::Fix { ctx } => {
+                Job::Fix { ctx, complete } => {
                     let t = Instant::now();
-                    let fix = kb.fix_options(&ctx).map(|f| Fixed { fixed: f.status == FixStatus::Fixed, typed: f.typed, applied: f.applied });
+                    let fix = kb.fix_options_full(&ctx, complete).map(|f| Fixed { fixed: f.status == FixStatus::Fixed, typed: f.typed, applied: f.applied });
                     sink.send(Reply::Fixed { ctx, fix, ms: t.elapsed().as_secs_f64() * 1000.0 });
                 }
                 Job::Observe(w) => {

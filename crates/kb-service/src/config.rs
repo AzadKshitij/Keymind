@@ -5,16 +5,74 @@ use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::paths;
 use crate::proto::Which;
 
+/// which model to run: names only the size, not the internal "K0"/"K4"/"K5" names
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Model {
+    Small,
+    Medium,
+    #[default]
+    Large,
+}
+
+impl Model {
+    pub fn which(self) -> Which {
+        match self {
+            Model::Small => Which::K0,
+            Model::Medium => Which::K4,
+            Model::Large => Which::K5,
+        }
+    }
+}
+
+impl From<Which> for Model {
+    fn from(w: Which) -> Model {
+        match w {
+            Which::K0 => Model::Small,
+            Which::K4 => Model::Medium,
+            Which::K5 => Model::Large,
+        }
+    }
+}
+
+/// Accepts both the current names (`"large"`, `"medium"`, `"small"`) and the old boolean setting
+/// (`large_model: true/false`), so an existing settings file keeps its choice.
+impl<'de> Deserialize<'de> for Model {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Model, D::Error> {
+        struct ModelVisitor;
+        impl Visitor<'_> for ModelVisitor {
+            type Value = Model;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a model size (small, medium or large) or an old true/false value")
+            }
+            fn visit_bool<E: de::Error>(self, large: bool) -> Result<Model, E> {
+                Ok(if large { Model::Large } else { Model::Small })
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Model, E> {
+                match v {
+                    "small" => Ok(Model::Small),
+                    "medium" => Ok(Model::Medium),
+                    "large" => Ok(Model::Large),
+                    _ => Err(E::unknown_variant(v, &["small", "medium", "large"])),
+                }
+            }
+        }
+        d.deserialize_any(ModelVisitor)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// the large model (3.5 MB); false is the small one (36 KB)
-    pub large_model: bool,
+    /// the model to run (large 6.8 MB, medium 3.5 MB or small 36 KB); old files say `large_model`
+    #[serde(alias = "large_model")]
+    pub model: Model,
     /// the Hinglish word list
     pub hinglish: bool,
     pub autocorrect: bool,
@@ -34,7 +92,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { large_model: true, hinglish: true, autocorrect: true, show_all: false, all_apps: true, more_suggestions: false, ghost_text: true, more_words: true, learned_file: None }
+        Config { model: Model::Large, hinglish: true, autocorrect: true, show_all: false, all_apps: true, more_suggestions: false, ghost_text: true, more_words: true, learned_file: None }
     }
 }
 
@@ -65,7 +123,7 @@ impl Config {
     }
 
     pub fn which(&self) -> Which {
-        if self.large_model { Which::S4 } else { Which::S0 }
+        self.model.which()
     }
 
     /// the learned-words file in use
@@ -81,17 +139,30 @@ mod tests {
     #[test]
     fn defaults_have_suggest_in_all_apps_on_and_the_large_model() {
         let c = Config::default();
-        assert!(c.all_apps && c.large_model && c.hinglish && c.autocorrect && !c.show_all && !c.more_suggestions && c.ghost_text && c.more_words);
-        assert_eq!(c.which(), Which::S4);
+        assert!(c.all_apps && c.model == Model::Large && c.hinglish && c.autocorrect && !c.show_all && !c.more_suggestions && c.ghost_text && c.more_words);
+        assert_eq!(c.which(), Which::K5);
     }
 
     #[test]
     fn a_partial_or_unknown_file_still_loads_with_defaults_for_the_rest() {
         let c: Config = serde_json::from_str(r#"{"hinglish": false, "something_new": 1}"#).unwrap();
-        assert!(!c.hinglish && c.all_apps);
+        assert!(!c.hinglish && c.all_apps && c.model == Model::Large);
         let c: Config = serde_json::from_str(r#"{"large_model": false, "learned_file": "D:\\w.txt"}"#).unwrap();
-        assert_eq!(c.which(), Which::S0);
+        assert_eq!(c.model, Model::Small);
+        assert_eq!(c.which(), Which::K0);
         assert_eq!(c.lexicon(), PathBuf::from("D:\\w.txt"));
+    }
+
+    #[test]
+    fn all_three_models_load_and_save_by_name() {
+        for (name, model, which) in [("small", Model::Small, Which::K0), ("medium", Model::Medium, Which::K4), ("large", Model::Large, Which::K5)] {
+            let c: Config = serde_json::from_str(&format!(r#"{{"model": "{name}"}}"#)).unwrap();
+            assert_eq!(c.model, model);
+            assert_eq!(c.which(), which);
+            assert_eq!(serde_json::from_str::<Config>(&serde_json::to_string(&c).unwrap()).unwrap().model, model);
+        }
+        let old_true: Config = serde_json::from_str(r#"{"large_model": true}"#).unwrap();
+        assert_eq!(old_true.model, Model::Large);
     }
 
     #[test]

@@ -15,7 +15,7 @@ program small, fast when idle, and private?
 
 ## Getting set up
 
-You need a recent stable Rust (developed on 1.100; the crates use edition 2024, so 1.85 is the very least). Windows is the main platform.
+You need a recent stable Rust: developed on 1.100, and the UI dependencies (egui 0.38) need 1.95 or newer. Windows is the main platform.
 
 ```powershell
 git clone https://github.com/AzadKshitij/Keymind
@@ -24,6 +24,8 @@ cargo build --release -p keymind        # target\release\keymind.exe
 cargo test --release --workspace        # engine, service, window, system-wide brain, tray decisions
 cargo clippy --workspace --all-targets  # a few older style warnings exist; please add no new ones
 ```
+
+On Linux the window needs the Wayland client library at build time (`sudo apt install pkg-config libwayland-dev` on Debian/Ubuntu) and an X11 or Wayland session with OpenGL to show it. System-wide suggestions are Windows-only for now; everything else builds and runs with the same Cargo commands.
 
 The models are already in `models/`. To rebuild them from the upstream weights see
 [`tools/convert/README.md`](tools/convert/README.md).

@@ -3,9 +3,11 @@
 pub mod keyboard;
 pub mod lexicon;
 pub mod model;
+pub mod rules;
 pub mod tok;
 pub mod words;
 
 pub use keyboard::{Fix, FixRow, FixStatus, Keyboard, Kind, Opt, Step};
 pub use lexicon::Lexicon;
 pub use model::{Config, Model, Rules};
+pub use rules::RuleLayer;

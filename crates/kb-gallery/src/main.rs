@@ -28,7 +28,7 @@ const STORIES: &[Story] = &[
     Story { name: "Suggestion list", about: "The ranked completions under the caret, with the chance of each.", draw: list },
     Story { name: "Notes and banners", about: "Messages under the typing box: an autocorrect you can undo, engine problems.", draw: banners },
     Story { name: "Box in other programs", about: "What 'Suggest in all apps' draws next to the caret in any program, shown above the caret.", draw: other_programs },
-    Story { name: "Model picker", about: "The two models, named by size.", draw: models },
+    Story { name: "Model picker", about: "The three models, named by size.", draw: models },
     Story { name: "Learned words", about: "The learned-words file: where it is, open it, choose another, forget.", draw: learned },
     Story { name: "Settings page", about: "Every setting in one place.", draw: settings },
     Story { name: "App icon", about: "One icon for everything: the program file, the window, the taskbar and the tray. A white Tab arrow running into a red-pink bar; grey when the engine is not ready.", draw: icon_story },
@@ -233,7 +233,7 @@ fn caption(ui: &mut Ui, p: &Palette, s: &str) {
 }
 
 fn running() -> EngineStatus {
-    EngineStatus::Running { model: ModelChoice::Large, params: 3_550_000, learned: 42 }
+    EngineStatus::Running { model: ModelChoice::Large, params: 6_831_104, learned: 42 }
 }
 
 fn whole_window(g: &mut Gallery, ui: &mut Ui, p: &Palette) {
@@ -294,7 +294,8 @@ fn controls(g: &mut Gallery, ui: &mut Ui, p: &Palette) {
     caption(ui, p, "Chips and key caps");
     ui.horizontal(|ui| {
         chip(ui, p, "42 learned words");
-        chip(ui, p, "Large 3.5 MB");
+        chip(ui, p, "Large 6.8 MB");
+        chip(ui, p, "Medium 3.5 MB");
         key_cap(ui, p, "Tab");
         key_cap(ui, p, "Esc");
         key_cap(ui, p, "Up/Down");
@@ -387,7 +388,7 @@ fn models(g: &mut Gallery, ui: &mut Ui, p: &Palette) {
     let t = g.tokens;
     let mut m = g.model;
     card(ui, p, &t, |ui| {
-        heading(ui, p, "Model", Some("Both run on your computer. Nothing is sent anywhere."));
+        heading(ui, p, "Model", Some("All three run on your computer. Nothing is sent anywhere."));
         model_picker(ui, p, &t, &mut m);
     });
     g.model = m;
@@ -466,7 +467,7 @@ fn tray(g: &mut Gallery, ui: &mut Ui, p: &Palette) {
         }
     });
     caption(ui, p, "Left click: opens the window. Right click: this menu.");
-    tray_menu(ui, p, &TrayMenu { status: "Ready - Large model (3.5 MB), 42 learned words".into(), all_apps: true, start_at_login: false, model: ModelChoice::Large, hinglish: true });
+    tray_menu(ui, p, &TrayMenu { status: "Ready: Large model, 42 learned words".into(), all_apps: true, start_at_login: false, model: ModelChoice::Large, hinglish: true });
 }
 
 fn try_page(g: &mut Gallery, ui: &mut Ui, p: &Palette) {

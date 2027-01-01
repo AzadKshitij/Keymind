@@ -6,8 +6,8 @@ authors:
   - family-names: Kshitij
     given-names: Azad
 license: Apache-2.0
-version: 0.1.0
-date-released: 2026-12-20
+version: 0.2.0
+date-released: 2027-01-01
 abstract: >-
   Keymind is a typing-suggestion engine that runs entirely on your own computer: a tiny native Rust program
   (no machine-learning framework) that completes words, predicts next words and fixes typos in any text box.

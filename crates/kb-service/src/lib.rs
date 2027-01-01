@@ -21,7 +21,7 @@ pub mod server;
 pub mod open;
 pub mod theme;
 
-pub use config::Config;
+pub use config::{Config, Model};
 pub use host::{Host, HostOptions};
 pub use link::{Link, RemoteOptions, Wake};
 pub use proto::{Choice, Fixed, Job, Reply, Which};

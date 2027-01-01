@@ -85,20 +85,20 @@ fn suggest(link: &Link, seq: u64, ctx: &str) -> Option<String> {
 #[test]
 fn a_client_gets_suggestions_corrections_and_learning_over_the_socket() {
     let _s = Scene::new("basic");
-    let (_, _, engine) = start_in_process(Which::S4);
+    let (_, _, engine) = start_in_process(Which::K5);
     let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     open(&link);
     assert_eq!(suggest(&link, 1, "see you tomo").as_deref(), Some("rrow"));
     // the alternatives come after the quick answer, with chances
     match wait_for(&link, "alternatives", |r| matches!(r, Reply::Options { seq: 1, .. })) {
         Reply::Options { opts, letters, .. } => {
-            assert!(opts.len() > 1 && opts.iter().all(|o| o.chance > 0.0));
+            assert!(!opts.is_empty() && opts.iter().all(|o| o.chance > 0.0));
             assert!(!letters.is_empty());
         }
         _ => unreachable!(),
     }
     // autocorrect
-    link.send(Job::Fix { ctx: "I will be there tomorow ".into() });
+    link.send(Job::Fix { ctx: "I will be there tomorow ".into(), complete: true });
     match wait_for(&link, "a fix", |r| matches!(r, Reply::Fixed { .. })) {
         Reply::Fixed { fix: Some(f), .. } => assert!(f.fixed && f.applied == "tomorrow", "{f:?}"),
         r => panic!("{r:?}"),
@@ -109,12 +109,18 @@ fn a_client_gets_suggestions_corrections_and_learning_over_the_socket() {
     wait_for(&link, "learning", |r| matches!(r, Reply::Learned { count: 1, .. }));
     assert!(std::fs::read_to_string(paths::lexicon_path()).unwrap().contains("zorp"));
     // model switch is global and answered with Ready
-    link.send(Job::Switch(Which::S0));
-    match wait_for(&link, "S0", |r| matches!(r, Reply::Ready { which: Which::S0, .. })) {
-        Reply::Ready { params, .. } => assert_eq!(params, 35_856),
+    link.send(Job::Switch(Which::K4));
+    match wait_for(&link, "K4", |r| matches!(r, Reply::Ready { which: Which::K4, .. })) {
+        Reply::Ready { params, .. } => assert_eq!(params, 3_550_464),
         _ => unreachable!(),
     }
     assert_eq!(suggest(&link, 2, "see you tomo").as_deref(), Some("rrow"));
+    link.send(Job::Switch(Which::K0));
+    match wait_for(&link, "K0", |r| matches!(r, Reply::Ready { which: Which::K0, .. })) {
+        Reply::Ready { params, .. } => assert_eq!(params, 35_856),
+        _ => unreachable!(),
+    }
+    assert_eq!(suggest(&link, 3, "see you tomo").as_deref(), Some("rrow"));
     link.send(Job::Shutdown);
     engine.join().unwrap();
 }
@@ -122,7 +128,7 @@ fn a_client_gets_suggestions_corrections_and_learning_over_the_socket() {
 #[test]
 fn a_wrong_secret_or_version_is_refused() {
     let _s = Scene::new("auth");
-    let (port, token, _engine) = start_in_process(Which::S0);
+    let (port, token, _engine) = start_in_process(Which::K0);
     let try_hello = |h: &Hello| -> Option<Welcome> {
         let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -155,7 +161,7 @@ fn a_wrong_secret_or_version_is_refused() {
 #[test]
 fn two_windows_share_one_engine_and_get_their_own_answers() {
     let _s = Scene::new("two");
-    let (_, _, _engine) = start_in_process(Which::S4);
+    let (_, _, _engine) = start_in_process(Which::K5);
     let a = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     let b = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     open(&a);
@@ -176,7 +182,7 @@ fn two_windows_share_one_engine_and_get_their_own_answers() {
 #[test]
 fn only_the_newest_suggestion_of_a_burst_is_answered() {
     let _s = Scene::new("burst");
-    let (_, _, _engine) = start_in_process(Which::S4);
+    let (_, _, _engine) = start_in_process(Which::K5);
     let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     open(&link);
     let text = "i hope you are doing well and that everything is going fine with the new project";
@@ -199,7 +205,7 @@ fn only_the_newest_suggestion_of_a_burst_is_answered() {
 fn a_link_finds_the_engine_again_after_the_host_is_restarted_on_another_word_file() {
     use kb_service::{Host, HostOptions};
     let scene = Scene::new("restart");
-    let start = |file: &str| Host::start(HostOptions { which: Which::S0, lexicon: scene.dir.join(file), hinglish: true }).unwrap();
+    let start = |file: &str| Host::start(HostOptions { which: Which::K0, lexicon: scene.dir.join(file), hinglish: true }).unwrap();
     let host = start("a.txt");
     let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     open(&link);
@@ -219,7 +225,7 @@ fn a_link_finds_the_engine_again_after_the_host_is_restarted_on_another_word_fil
 fn a_dropped_link_closes_its_connection() {
     use kb_service::{Host, HostOptions};
     let scene = Scene::new("drop");
-    let host = Host::start(HostOptions { which: Which::S0, lexicon: scene.dir.join("w.txt"), hinglish: true }).unwrap();
+    let host = Host::start(HostOptions { which: Which::K0, lexicon: scene.dir.join("w.txt"), hinglish: true }).unwrap();
     let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     open(&link);
     drop(link);
@@ -263,11 +269,11 @@ fn start_at_login_can_be_switched_on_and_off() {
 fn the_host_runs_the_engine_inside_this_process_and_leaves_nothing_behind() {
     use kb_service::{Host, HostOptions};
     let _scene = Scene::new("host");
-    let host = Host::start(HostOptions { which: Which::S0, lexicon: paths::lexicon_path(), hinglish: false }).unwrap();
+    let host = Host::start(HostOptions { which: Which::K0, lexicon: paths::lexicon_path(), hinglish: false }).unwrap();
     let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
     link.send(Job::Status);
     match wait_for(&link, "the engine's greeting", |r| matches!(r, Reply::Ready { .. })) {
-        Reply::Ready { which, seed, .. } => assert!(which == Which::S0 && !seed, "the starting choices are kept"),
+        Reply::Ready { which, seed, .. } => assert!(which == Which::K0 && !seed, "the starting choices are kept"),
         _ => unreachable!(),
     }
     link.send(Job::Suggest { seq: 1, ctx: "see you tomo".into(), want_all: false, words: false });

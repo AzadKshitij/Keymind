@@ -27,8 +27,8 @@ cargo test --release --workspace    # engine (incl. logits against the golden fi
 
 ## Model files
 
-One self-contained `.kbm` per model (int8 weights + per-tensor scales + the tuned rules + the 15,000-word list).
-Lossless: the authors' "8-bit" weights are already on an int8 grid. `models/s0.kbm` is 157 KB, `models/s4.kbm` 3.67 MB. Both are derived from the Apache-2.0 weights of makes-sense/keyboard-36kb.
+One self-contained `.kbm` per model (int8 weights + per-tensor scales + the tuned rules + the 30,000-word list).
+Lossless: the authors' "8-bit" weights are already on an int8 grid. `models/k0.kbm` is 290 KB, `models/k4.kbm` 3.8 MB and `models/k5.kbm` 7.1 MB. K0 and K4 are derived from the Apache-2.0 weights of makes-sense/keyboard-36kb.
 
 ```powershell
 python tools/convert/export_kbm.py --download --check    # rebuild from the upstream weights and compare with models/
@@ -38,8 +38,8 @@ See [tools/convert/README.md](../tools/convert/README.md) and [models/MODELS.md]
 ## Developer CLI (`kb`)
 
 ```powershell
-target\release\kb.exe suggest models\s4.kbm "see you tomo"
-target\release\kb.exe parity  models\s4.kbm tests\golden_s4.json
+target\release\kb.exe suggest models\k4.kbm "see you tomo"
+target\release\kb.exe parity  models\k4.kbm tests\golden_k4.json
 ```
 `bench`, `extras` and `timing` also exist; they need benchmark data and numpy reference outputs that are not part of this repository (see [BENCHMARKS.md](BENCHMARKS.md)).
 
@@ -49,7 +49,7 @@ target\release\kb.exe parity  models\s4.kbm tests\golden_s4.json
 - Unicode: combining marks are removed with the `General_Category=Mark` test (the reference removes only `Mn`), and
   `\s` is `char::is_whitespace`. Neither matters for the benchmark texts.
 - Float summation order differs from numpy's BLAS, so a decision sitting exactly on a threshold could flip. None did
-  in 22,290 benchmark decisions (S0 and S4).
+  in 22,290 benchmark decisions (K0 and K4).
 
 ## The program (`keymind.exe`)
 
@@ -60,7 +60,7 @@ One executable. How it is started decides what it does:
 | double-click, or `keymind` | the **tray**: the icon appears, the engine starts inside this process, no window. If the tray is already running, the running one is asked to open the window instead. |
 | `keymind --background` | the same, quietly (what **Start at login** registers; never opens a window by itself) |
 | click the tray icon | the **window** opens: another process of the same exe (`keymind --window`), only while open |
-| right-click the tray icon | the menu: status, Open Keyboard, Large model 3.5 MB / Small model 36 KB, Hinglish words, Suggest in all apps, Start at login, Quit |
+| right-click the tray icon | the menu: status, Open Keyboard, Large model 6.8 MB / Medium model 3.5 MB / Small model 36 KB, Hinglish words, Suggest in all apps, Start at login, Quit |
 | `keymind --quit` | asks the running tray to close everything |
 
 * **Quit closes everything.** It ends the window's process, the system-wide hooks and their threads, the engine and its

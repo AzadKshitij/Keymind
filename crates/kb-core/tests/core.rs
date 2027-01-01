@@ -34,7 +34,7 @@ fn tokenizer_matches_the_golden_ids() {
         "a",
         "xxxxx the quick brown fox jumps over the lazy dog and keeps running far",
     ];
-    let g: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path("tests/golden_s0.json")).unwrap()).unwrap();
+    let g: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path("tests/golden_k0.json")).unwrap()).unwrap();
     let rows = g.as_array().unwrap();
     for (i, t) in texts.iter().enumerate() {
         for (j, bos) in [true, false].into_iter().enumerate() {
@@ -89,27 +89,27 @@ fn check_logits(model_file: &str, golden: &str, tol: f32) {
 }
 
 #[test]
-fn s0_logits_match_numpy() {
-    check_logits("models/s0.kbm", "tests/golden_s0.json", 2e-4);
+fn k0_logits_match_numpy() {
+    check_logits("models/k0.kbm", "tests/golden_k0.json", 2e-4);
 }
 
 #[test]
-fn s4_logits_match_numpy() {
-    if path("models/s4.kbm").exists() {
-        check_logits("models/s4.kbm", "tests/golden_s4.json", 5e-5);
+fn k4_logits_match_numpy() {
+    if path("models/k4.kbm").exists() {
+        check_logits("models/k4.kbm", "tests/golden_k4.json", 5e-5);
     }
 }
 
 #[test]
 fn file_checks() {
     assert!(Model::load(b"nope".to_vec()).is_err());
-    let bytes = std::fs::read(path("models/s0.kbm")).unwrap();
+    let bytes = std::fs::read(path("models/k0.kbm")).unwrap();
     assert!(Model::load(bytes[..bytes.len() - 10].to_vec()).is_err());
     let l = Model::load(bytes).unwrap();
     assert_eq!(l.model.n_params(), 35_856);
     assert_eq!(l.model.cfg.layers, 5);
     assert!(l.rules.listed_words && l.rules.min_fix_letters == 2);
-    assert_eq!(l.words.lines().count(), 15_000);
+    assert_eq!(l.words.lines().count(), 30_000);
 }
 
 #[test]
@@ -151,8 +151,8 @@ fn lexicon_learns_after_two_commits() {
 }
 
 #[test]
-fn s0_decisions() {
-    let mut kb = Keyboard::load_file(path("models/s0.kbm")).unwrap();
+fn k0_decisions() {
+    let mut kb = Keyboard::load_file(path("models/k0.kbm")).unwrap();
     assert_eq!(kb.complete("see you tomo").as_deref(), Some("rrow"));
     assert_eq!(kb.complete(""), None);
     assert_eq!(kb.complete("Done. "), None); // right after a sentence end
@@ -171,8 +171,25 @@ fn s0_decisions() {
 }
 
 #[test]
+fn prefix_cache_survives_context_switches_and_can_be_dropped() {
+    let mut kb = Keyboard::load_file(path("models/k5.kbm")).unwrap();
+    let a = "i will meet you at the station tomorrow morning";
+    let b = "please send the invoice before the meeting";
+    kb.complete(a);
+    kb.complete(b);
+    let t0 = kb.model.tokens_run.get();
+    kb.complete(a);
+    let warm = kb.model.tokens_run.get() - t0;
+    kb.clear_prefix_cache();
+    let t0 = kb.model.tokens_run.get();
+    kb.complete(a);
+    let cold = kb.model.tokens_run.get() - t0;
+    assert!(warm < cold, "expected the parked prefix to save work: warm {warm}, cold {cold}");
+}
+
+#[test]
 fn personal_words_are_kept_and_completed() {
-    let mut kb = Keyboard::load_file(path("models/s0.kbm")).unwrap();
+    let mut kb = Keyboard::load_file(path("models/k0.kbm")).unwrap();
     // an unknown word is "fixed" toward English one slip away; once learned it is left alone
     let before = kb.fix_options("see you tmrw").unwrap();
     assert!(!matches!(before.status, FixStatus::Listed));
@@ -188,15 +205,15 @@ fn personal_words_are_kept_and_completed() {
 fn english_completions_survive_the_hinglish_switch() {
     let seed = std::fs::read_to_string(path("models/hinglish_seed.txt")).unwrap();
     let cases = [
-        ("s4", "beau", "tiful"),
-        ("s4", "I am going to the sto", "ry"),
-        ("s4", "what is your na", "me"),
-        ("s4", "good mor", "ning"),
-        ("s4", "Thanks for the inform", "ation"),
-        ("s0", "beau", "tiful"),
-        ("s0", "conver", "sation"),
-        ("s0", "Thanks for the inform", "ation"),
-        ("s0", "Let me know if you have any quest", "ion"),
+        ("k4", "beau", "tiful"),
+        ("k4", "I am going to the sto", "ry"),
+        ("k4", "what is your na", "me"),
+        ("k4", "good mor", "ning"),
+        ("k4", "Thanks for the inform", "ation"),
+        ("k0", "beau", "tiful"),
+        ("k0", "conver", "sation"),
+        ("k0", "Thanks for the inform", "ation"),
+        ("k0", "Let me know if you have any quest", "ion"),
     ];
     for (model, ctx, want) in cases {
         let mut got = Vec::new();

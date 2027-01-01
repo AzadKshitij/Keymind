@@ -13,6 +13,6 @@ name = "kb-gallery"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 kb-ui = { path = "../kb-ui" }
 png = "0.17"

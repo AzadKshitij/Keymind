@@ -14,7 +14,7 @@ pub fn settings_page(ui: &mut Ui, p: &Palette, t: &Tokens, s: &mut Settings, eng
 
     card(ui, p, t, |ui| {
         ui.horizontal(|ui| {
-            ui.vertical(|ui| heading(ui, p, "Model", Some("Both run on your computer. Nothing is sent anywhere.")));
+            ui.vertical(|ui| heading(ui, p, "Model", Some("All three run on your computer. Nothing is sent anywhere.")));
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| status_pill(ui, p, engine));
         });
         if model_picker(ui, p, t, &mut s.model) {
@@ -123,7 +123,8 @@ pub fn about_page(ui: &mut Ui, p: &Palette, t: &Tokens, version: &str) {
         ui.label(text("Nothing you type leaves this computer. Only words you finish typing more than once are kept, in your learned-words file. Password boxes are never followed.", 13.0, p.weak));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            chip(ui, p, "Large 3.5 MB");
+            chip(ui, p, "Large 6.8 MB");
+            chip(ui, p, "Medium 3.5 MB");
             chip(ui, p, "Small 36 KB");
             chip(ui, p, "No cloud");
         });

@@ -3,14 +3,18 @@
 //! `--mode lm`) with a KV cache instead of re-reading the whole context for every step.
 use crate::lexicon::Lexicon;
 use crate::model::{Config, Loaded, Model, Out, Rules, State, softmax};
+use crate::rules::RuleLayer;
 use crate::tok::{self, EOS, NSPECIAL, SYMBOLS, ZERO, decode, encode, is_in_word_id};
 use crate::words::{WordList, WordSet};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-pub const CONTEXT: usize = 64;
 pub const MAX_ANSWER: usize = 16;
 pub const MAX_LISTED: usize = 32;
+/// Longest context the keyboard engine uses, even when a model was trained with a longer window.
+pub const MAX_CONTEXT: usize = 192;
+/// Recently parked prefix states kept for context switches (freed oldest first).
+const PREFIX_HISTORY: usize = 2;
 const PENALTY: f64 = 2.0;
 /// how sure the model must be of a whole phrase (the typed word's ending and the words after it) before the words
 /// after the first are offered; measured: about half of such phrases are exactly right
@@ -252,26 +256,62 @@ struct Prefix {
     logits: Vec<f32>, // at the last position of `ids`; empty if unknown
 }
 
+fn blank_prefix(cfg: &Config, context: usize) -> Prefix {
+    Prefix { ids: Vec::new(), state: State::new(cfg, context.max(1)), logits: Vec::new() }
+}
+
+fn common_prefix(p: &Prefix, ids: &[u8]) -> usize {
+    p.ids.iter().zip(ids).take_while(|(a, b)| a == b).count().min(p.state.len)
+}
+
 pub struct Keyboard {
     pub model: Model,
     pub rules: Rules,
+    text_rules: RuleLayer,
     words: WordSet,
     pub lex: Lexicon,
     synced: u64,
     prefix: Prefix,
+    history: Vec<Prefix>,
     in_word: [bool; tok::VOCAB],
 }
 
 impl Keyboard {
     pub fn from_loaded(l: Loaded) -> Keyboard {
         let base = WordList::new(l.words.lines());
+        let text_rules = RuleLayer::new(l.words.lines());
         let cfg: &Config = &l.model.cfg;
-        let prefix = Prefix { ids: Vec::new(), state: State::new(cfg, cfg.ctx), logits: Vec::new() };
+        let context = cfg.ctx.min(MAX_CONTEXT);
+        let prefix = blank_prefix(cfg, context);
         let mut in_word = [false; tok::VOCAB];
         for (i, v) in in_word.iter_mut().enumerate() {
             *v = is_in_word_id(i as u8);
         }
-        Keyboard { model: l.model, rules: l.rules, words: WordSet { base, extra: WordList::default() }, lex: Lexicon::default(), synced: u64::MAX, prefix, in_word }
+        Keyboard { model: l.model, rules: l.rules, text_rules, words: WordSet { base, extra: WordList::default() }, lex: Lexicon::default(), synced: u64::MAX, prefix, history: Vec::new(), in_word }
+    }
+
+    fn context(&self) -> usize {
+        self.model.cfg.ctx.min(MAX_CONTEXT)
+    }
+
+    /// Drop every cached prefix state (used when the model or session changes).
+    pub fn clear_prefix_cache(&mut self) {
+        let context = self.context();
+        self.history.clear();
+        self.prefix = blank_prefix(&self.model.cfg, context);
+    }
+
+    /// Keep the current prefix for a possible quick return, compacting its K/V to the positions actually used.
+    fn park_prefix(&mut self) {
+        if self.prefix.ids.is_empty() || self.prefix.state.len == 0 {
+            return;
+        }
+        let context = self.context();
+        let old = std::mem::replace(&mut self.prefix, blank_prefix(&self.model.cfg, context));
+        let Prefix { ids, state, logits } = old;
+        let compact = state.fork(state.len.max(1));
+        self.history.insert(0, Prefix { ids, state: compact, logits });
+        self.history.truncate(PREFIX_HISTORY);
     }
 
     pub fn from_bytes(bytes: impl Into<Cow<'static, [u8]>>) -> Result<Keyboard, String> {
@@ -313,16 +353,41 @@ impl Keyboard {
     /// Make the cached prefix hold exactly `ids` (reusing whatever leading part is already computed) and leave the
     /// logits at its last position.
     fn ensure_prefix(&mut self, ids: &[u8]) {
-        let p = &mut self.prefix;
-        let same = p.ids.iter().zip(ids).take_while(|(a, b)| a == b).count().min(p.state.len);
-        if same == ids.len() && same == p.ids.len() && !p.logits.is_empty() {
+        let active_same = common_prefix(&self.prefix, ids);
+        let active_exact = active_same == ids.len() && active_same == self.prefix.ids.len() && !self.prefix.logits.is_empty();
+        if active_exact {
             return;
         }
+        // Look through parked states (other windows/input boxes) for a longer matching prefix.
+        let mut best: Option<(usize, usize)> = None; // (history index, common prefix)
+        for (i, p) in self.history.iter().enumerate() {
+            let same = common_prefix(p, ids);
+            if same > active_same && best.is_none_or(|(_, b)| same > b) {
+                best = Some((i, same));
+            }
+        }
+        if let Some((i, _)) = best {
+            let chosen = self.history.remove(i);
+            self.park_prefix();
+            self.prefix = chosen;
+            let context = self.context();
+            if self.prefix.state.cap() < context {
+                let grown = self.prefix.state.fork(context);
+                self.prefix.state = grown;
+            }
+            if common_prefix(&self.prefix, ids) == ids.len() && self.prefix.ids.len() == ids.len() && !self.prefix.logits.is_empty() {
+                return;
+            }
+        } else if active_same == 0 && !self.prefix.ids.is_empty() {
+            // a different box/context: keep the old prefix around, start a fresh one
+            self.park_prefix();
+        }
+        let same = common_prefix(&self.prefix, ids);
         // keep at most ids.len()-1 positions so the last token is always run (it yields the logits)
         let keep = same.min(ids.len().saturating_sub(1));
-        p.state.truncate(keep);
-        p.logits = self.model.forward(None, &mut p.state, &ids[keep..], Out::Last);
-        p.ids = ids.to_vec();
+        self.prefix.state.truncate(keep);
+        self.prefix.logits = self.model.forward(None, &mut self.prefix.state, &ids[keep..], Out::Last);
+        self.prefix.ids = ids.to_vec();
     }
 
     fn only_listed(&self, probs: &[f32], word: &str, listed: &[String]) -> Vec<f32> {
@@ -387,7 +452,8 @@ impl Keyboard {
         if matches!(&listed, Some(l) if l.is_empty()) {
             return Vec::new();
         }
-        let ids = ids_for(ctx, CONTEXT - 1 - MAX_ANSWER);
+        let context = self.context();
+        let ids = ids_for(ctx, context - 1 - MAX_ANSWER);
         if ids.is_empty() {
             return Vec::new();
         }
@@ -396,6 +462,7 @@ impl Keyboard {
         let mut probs = softmax(&self.prefix.logits);
         let mut out: Vec<u8> = Vec::new();
         let mut chances = vec![1.0f64];
+        let mut best_value = self.rules.min_gain;
         let mut tok;
         loop {
             let p = match &listed {
@@ -406,8 +473,13 @@ impl Keyboard {
             if Self::stops(tok) || out.len() == MAX_ANSWER {
                 break;
             }
-            chances.push(chances.last().unwrap() * p[tok] as f64);
+            let chance = chances.last().unwrap() * p[tok] as f64;
+            chances.push(chance);
             out.push(tok as u8);
+            let value = chance * (out.len() as f64 - 1.0) - (1.0 - chance) * PENALTY;
+            if value > best_value {
+                best_value = value;
+            }
             if listed.is_some() && self.in_word[tok] {
                 word.push_str(SYMBOLS[tok]);
             } else {
@@ -415,6 +487,21 @@ impl Keyboard {
             }
             let lg = self.model.forward(Some(&self.prefix.state), &mut tail, &[tok as u8], Out::Last);
             probs = softmax(&lg);
+            // Once the total chance falls below the phrase threshold, no later step can extend a phrase; if even the
+            // best possible length at this chance cannot beat what we have, the remaining decode steps are wasted.
+            if !self.rules.whole_words && chance < PHRASE_CHANCE {
+                let future_max = chance * ((MAX_ANSWER as f64 - 1.0) + PENALTY) - PENALTY;
+                if future_max <= best_value {
+                    // Record the same next symbol the next loop iteration would have chosen, so the last step's
+                    // word-boundary flag stays faithful.
+                    let p = match &listed {
+                        Some(l) => self.only_listed(&probs, &word, l),
+                        None => probs.clone(),
+                    };
+                    tok = argmax(&p);
+                    break;
+                }
+            }
         }
         let mut steps = Vec::with_capacity(out.len());
         for k in 1..=out.len() {
@@ -460,20 +547,22 @@ impl Keyboard {
     // ---- complete: beam search -> alternatives ---------------------------------------------------------------
 
     /// Beam search under the same listed-word constraint as the greedy rollout. Each finished hypothesis is reduced
-    /// to its best-value prefix. Returns (options by falling probability, the keyboard's own greedy choice).
-    pub fn complete_options(&mut self, ctx: &str, beam: usize) -> (Vec<Opt>, Option<String>) {
+    /// to its best-value prefix. Returns options by falling probability; the app's Quick reply already has the
+    /// greedy choice, so this path does not run a second greedy rollout.
+    pub fn complete_options_only(&mut self, ctx: &str, beam: usize) -> Vec<Opt> {
         self.sync();
         if Self::no_context(ctx) {
-            return (Vec::new(), None);
+            return Vec::new();
         }
         let word0 = Self::word_in_progress(ctx);
         let listed0: Option<Vec<String>> = if self.rules.listed_words && !word0.is_empty() { self.words.completions(&word0, MAX_LISTED) } else { None };
         if matches!(&listed0, Some(l) if l.is_empty()) {
-            return (Vec::new(), None);
+            return Vec::new();
         }
-        let ids = ids_for(ctx, CONTEXT - 1 - MAX_ANSWER);
+        let context = self.context();
+        let ids = ids_for(ctx, context - 1 - MAX_ANSWER);
         if ids.is_empty() {
-            return (Vec::new(), None);
+            return Vec::new();
         }
         self.ensure_prefix(&ids);
 
@@ -596,6 +685,12 @@ impl Keyboard {
             }
         }
         opts.sort_by(|a, b| b.chance.partial_cmp(&a.chance).unwrap_or(std::cmp::Ordering::Equal));
+        opts
+    }
+
+    /// Alternatives plus the keyboard's own greedy choice (used by parity checks and tools that need both).
+    pub fn complete_options(&mut self, ctx: &str, beam: usize) -> (Vec<Opt>, Option<String>) {
+        let opts = self.complete_options_only(ctx, beam);
         let greedy = self.complete(ctx);
         (opts, greedy)
     }
@@ -605,21 +700,22 @@ impl Keyboard {
     /// log P(tail | the cached prefix) for each tail, in f32 like the reference
     fn tails_logp(&self, tails: &[Vec<u8>]) -> Vec<f32> {
         let cfg = &self.model.cfg;
+        let context = self.context();
         let nb = self.prefix.state.len;
         let mut res = Vec::with_capacity(tails.len());
         for t in tails {
             // every token of the tail is predicted from the logits one position earlier; the last token is never fed
             let fed = &t[..t.len() - 1];
             let mut logits = self.prefix.logits.clone();
-            if nb + t.len() <= CONTEXT {
+            if nb + t.len() <= context {
                 let mut st = State::new(cfg, fed.len().max(1));
                 logits.extend(self.model.forward(Some(&self.prefix.state), &mut st, fed, Out::All));
             } else {
                 // longer than the context: the reference cuts the front off, so run the cut sequence on its own
                 let mut seq: Vec<u8> = self.prefix.ids.clone();
                 seq.extend_from_slice(t);
-                let seq = &seq[seq.len() - CONTEXT..];
-                let mut st = State::new(cfg, CONTEXT);
+                let seq = &seq[seq.len() - context..];
+                let mut st = State::new(cfg, context);
                 let all = self.model.forward(None, &mut st, seq, Out::All);
                 let v = cfg.vocab;
                 logits = all[(seq.len() - t.len() - 1) * v..(seq.len() - 1) * v].to_vec();
@@ -639,10 +735,30 @@ impl Keyboard {
 
     /// Noisy-channel posterior over {keep the typed word, each listed word one slip away}. None if not applicable.
     pub fn fix_options(&mut self, ctx: &str) -> Option<Fix> {
+        self.fix_options_full(ctx, true)
+    }
+
+    /// Like [`Keyboard::fix_options`], with `complete` saying whether `ctx` is the whole text before the caret
+    /// (rather than a trailing slice cut in the middle of a sentence).
+    pub fn fix_options_full(&mut self, ctx: &str, complete: bool) -> Option<Fix> {
         self.sync();
+        let context = self.context();
         let typed = last_word(ctx);
         if typed.is_empty() {
             return None;
+        }
+        if ctx.ends_with(' ') && typed.chars().all(|c| c.is_ascii_alphabetic() || c == '\'') {
+            if let Some((typed_span, applied_span)) = self.text_rules.fix_last_word(ctx, complete) {
+                if typed_span != applied_span {
+                    return Some(Fix {
+                        typed: typed_span,
+                        status: FixStatus::Fixed,
+                        source: None,
+                        options: vec![FixRow { word: applied_span.clone(), share: 1.0, logp: 0.0, kind: None, keep: false }],
+                        applied: applied_span,
+                    });
+                }
+            }
         }
         let low = typed.to_lowercase();
         let mk = |status, source, options, applied: &str| Fix { typed: typed.to_string(), status, source, options, applied: applied.to_string() };
@@ -669,10 +785,10 @@ impl Keyboard {
         let mut words: Vec<String> = vec![low.clone()];
         words.extend(cands.iter().cloned());
         let maxlen = words.iter().map(|w| w.chars().count()).max().unwrap_or(0);
-        if maxlen + 2 >= CONTEXT - 1 {
+        if maxlen + 2 >= context - 1 {
             return Some(mk(FixStatus::Kept, None, Vec::new(), typed)); // absurdly long word: leave it alone
         }
-        let ids = ids_for(&before, CONTEXT - 2 - maxlen);
+        let ids = ids_for(&before, context - 2 - maxlen);
         self.ensure_prefix(&ids);
         let tails: Vec<Vec<u8>> = words.iter().map(|w| encode(&format!("{w} "), false)).collect();
         let lps = self.tails_logp(&tails);
@@ -722,7 +838,8 @@ impl Keyboard {
     // ---- backlight: the most likely next letters ---------------------------------------------------------------
 
     pub fn next_letters(&mut self, ctx: &str, k: usize) -> Vec<(char, f32)> {
-        let ids = ids_for(ctx, CONTEXT - 1);
+        let context = self.context();
+        let ids = ids_for(ctx, context - 1);
         if ids.is_empty() {
             return Vec::new();
         }

@@ -26,7 +26,7 @@ KBM1 layout, little-endian:
         per layer: input_layernorm [width], q_proj, k_proj, v_proj, o_proj [width, width] (HF [out, in] layout),
                    post_attention_layernorm [width], gate_proj, up_proj [mlp, width], down_proj [width, mlp]
         final norm [width]
-Every tensor of S0 and S4 is exactly representable as int8 * one per-tensor scale (asserted in `quant`), so the
+Every tensor of K0 and K4 is exactly representable as int8 * one per-tensor scale (asserted in `quant`), so the
 conversion is lossless.
 """
 from __future__ import annotations
@@ -62,14 +62,19 @@ class Rules:
                    c.get("listed_words", False), f.get("min_fix_letters", 1))
 
 
-def quant(v: np.ndarray, name: str):
-    s = np.float32(np.abs(v).max() / 127)
+def quant(v: np.ndarray, name: str, allow_quantize: bool = False):
+    v = np.asarray(v, dtype=np.float32)
+    amax = np.abs(v).max()
+    s = np.float32(amax / 127.0) if amax > 0 else np.float32(1.0)
     q = np.round(v / s)
-    assert np.array_equal((q * s).astype(np.float32), v), f"{name} is not exactly int8 * scale"
+    if not allow_quantize:
+        assert np.array_equal((q * s).astype(np.float32), v), f"{name} is not exactly int8 * scale"
+    else:
+        q = np.clip(q, -127, 127)
     return q.astype(np.int8), s
 
 
-def export(folder: Path, rules_path: Path | None, words_path: Path, out_path: Path) -> bytes:
+def export(folder: Path, rules_path: Path | None, words_path: Path, out_path: Path, allow_quantize: bool = False) -> bytes:
     cfg = json.loads((folder / "config.json").read_text())
     W = load_file(str(folder / "model.safetensors"))
     rules = Rules.read(rules_path) if rules_path else Rules()
@@ -96,7 +101,7 @@ def export(folder: Path, rules_path: Path | None, words_path: Path, out_path: Pa
     order.append("model.norm.weight")
     assert set(order) == set(W), set(W) ^ set(order)
     for name in order:
-        q, s = quant(W[name], name)
+        q, s = quant(W[name], name, allow_quantize=allow_quantize)
         out += struct.pack("<f", float(s)) + q.tobytes()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(bytes(out))
@@ -121,20 +126,28 @@ def main() -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--upstream", type=Path, help="local copy of the Hugging Face repo")
     src.add_argument("--download", action="store_true", help=f"fetch the needed files of {UPSTREAM_ID} into tools/convert/.upstream")
-    ap.add_argument("--out", type=Path, default=REPO / "models", help="where to write s0.kbm and s4.kbm (default: models/)")
+    src.add_argument("--checkpoint", type=Path, help="a local HF checkpoint folder (config.json + model.safetensors); float weights are quantised to per-tensor int8")
+    ap.add_argument("--out", type=Path, default=REPO / "models", help="where to write k0.kbm and k4.kbm (default: models/)")
     ap.add_argument("--check", action="store_true", help="write to a temp folder and compare SHA-256 with the committed models/")
+    ap.add_argument("--words", type=Path, help="word list for --checkpoint (one word per line)")
+    ap.add_argument("--out-file", type=Path, help="output .kbm file for --checkpoint")
     a = ap.parse_args()
 
+    if a.checkpoint:
+        if a.words is None or a.out_file is None:
+            ap.error("--checkpoint needs --words and --out-file")
+        export(a.checkpoint, None, a.words, a.out_file, allow_quantize=True)
+        return 0
     up = download(Path(__file__).parent / ".upstream") if a.download else a.upstream
     out = a.out
     if a.check:
         import tempfile
         out = Path(tempfile.mkdtemp(prefix="kbm-"))
     words = up / "packed" / "words.txt"
-    s4 = up / "larger" / "s4-balanced"
+    k4 = up / "larger" / "s4-balanced"
     built = {
-        "s0.kbm": export(up / "model-8bit", None, words, out / "s0.kbm"),
-        "s4.kbm": export(s4 / "model-8bit", s4 / "rules-tune-report.json", words, out / "s4.kbm"),
+        "k0.kbm": export(up / "model-8bit", None, words, out / "k0.kbm"),
+        "k4.kbm": export(k4 / "model-8bit", k4 / "rules-tune-report.json", words, out / "k4.kbm"),
     }
     if not a.check:
         return 0

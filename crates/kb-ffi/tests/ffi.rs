@@ -3,7 +3,7 @@ use kbffi::*;
 use std::ffi::{CStr, CString, c_char};
 
 fn model() -> CString {
-    CString::new(format!("{}/../../models/s0.kbm", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    CString::new(format!("{}/../../models/k0.kbm", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn read(buf: &[u8]) -> String {
@@ -65,7 +65,7 @@ fn bad_arguments_are_errors_not_crashes() {
 #[test]
 fn personal_list_through_the_interface() {
     unsafe {
-        let bytes = std::fs::read(format!("{}/../../models/s0.kbm", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let bytes = std::fs::read(format!("{}/../../models/k0.kbm", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let h = kb_open_memory(bytes.as_ptr(), bytes.len());
         assert!(!h.is_null());
         let w = CString::new("tmrw").unwrap();

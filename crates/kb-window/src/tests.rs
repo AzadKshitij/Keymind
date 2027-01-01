@@ -9,6 +9,7 @@ use super::*;
 use eframe::egui::{Key, vec2};
 use egui_kittest::Harness;
 use kb_service::{Host, HostOptions, paths};
+use kb_ui::ModelChoice;
 
 static LOCK: Mutex<()> = Mutex::new(());
 static N: AtomicU64 = AtomicU64::new(0);
@@ -233,11 +234,19 @@ fn page_settings(h: &Fx) -> kb_ui::Settings {
 fn switching_the_model_is_saved_and_reaches_the_engine() {
     let mut h = fixture();
     let large = h.state().params;
-    let before = page_settings(&h);
-    let mut after = before.clone();
+    // large -> medium
+    let (before, mut after) = (page_settings(&h), page_settings(&h));
+    after.model = ModelChoice::Medium;
+    h.state_mut().apply_settings(&before, &after);
+    assert_eq!(Config::load().model, kb_service::Model::Medium, "saved");
+    wait(&mut h, "the medium model", |a| a.params == 3_550_464);
+    assert!(h.state().params < large);
+    assert!(matches!(h.state().status(), EngineStatus::Running { model: ModelChoice::Medium, .. }));
+    // medium -> small
+    let (before, mut after) = (page_settings(&h), page_settings(&h));
     after.model = ModelChoice::Small;
     h.state_mut().apply_settings(&before, &after);
-    assert!(!Config::load().large_model, "saved");
+    assert_eq!(Config::load().model, kb_service::Model::Small, "saved");
     wait(&mut h, "the small model", |a| a.params == 35_856);
     assert!(h.state().params < large);
     assert!(matches!(h.state().status(), EngineStatus::Running { model: ModelChoice::Small, .. }));
@@ -247,6 +256,7 @@ fn switching_the_model_is_saved_and_reaches_the_engine() {
     let (before, mut after) = (page_settings(&h), page_settings(&h));
     after.model = ModelChoice::Large;
     h.state_mut().apply_settings(&before, &after);
+    assert_eq!(Config::load().model, kb_service::Model::Large, "saved");
     wait(&mut h, "the large model", |a| a.params == large);
 }
 
@@ -280,21 +290,21 @@ fn show_every_alternative_and_suggest_in_all_apps_are_saved() {
 #[test]
 fn a_change_made_elsewhere_is_noticed_by_the_poll() {
     let mut h = fixture();
-    assert!(h.state().cfg.large_model && h.state().cfg.all_apps);
+    assert!(h.state().cfg.model == kb_service::Model::Large && h.state().cfg.all_apps);
     std::thread::sleep(Duration::from_millis(30));
     // what the tray menu does: write the file
     let mut c = Config::load();
-    c.large_model = false;
+    c.model = kb_service::Model::Medium;
     c.all_apps = false;
     c.autocorrect = false;
     c.save().unwrap();
     h.state_mut().poll();
-    assert!(!h.state().cfg.large_model && !h.state().cfg.all_apps);
+    assert!(h.state().cfg.model == kb_service::Model::Medium && !h.state().cfg.all_apps);
     assert!(!h.state().typing.autocorrect, "the typing box follows it");
-    assert_eq!(page_settings(&h).model, ModelChoice::Small);
+    assert_eq!(page_settings(&h).model, ModelChoice::Medium);
     // the tray also moved the engine; here the window's own reconnect check does it when the engine says Ready
     h.state().link.send(Job::Status);
-    wait(&mut h, "the engine follows the file", |a| a.params == 35_856);
+    wait(&mut h, "the engine follows the file", |a| a.params == 3_550_464);
 }
 
 #[test]
@@ -339,10 +349,11 @@ fn the_settings_page_shows_real_values_and_no_internal_names() {
     assert_eq!(s.exclusions_file, paths::data_dir().join("excluded_programs.txt").display().to_string());
     assert_eq!(s.learned_file, paths::lexicon_path().display().to_string());
     assert_eq!(s.learned_count, h.state().learned);
-    assert_eq!(ModelChoice::Large.label(), "Large model (3.5 MB)");
+    assert_eq!(ModelChoice::Large.label(), "Large model (6.8 MB)");
+    assert_eq!(ModelChoice::Medium.label(), "Medium model (3.5 MB)");
     assert_eq!(ModelChoice::Small.label(), "Small model (36 KB)");
-    for l in [ModelChoice::Large.label(), ModelChoice::Small.label(), format!("{:?}", h.state().status())] {
-        assert!(!l.contains("S4") && !l.contains("S0"), "{l}");
+    for l in [ModelChoice::Large.label(), ModelChoice::Medium.label(), ModelChoice::Small.label(), format!("{:?}", h.state().status())] {
+        assert!(!l.contains("K5") && !l.contains("K4") && !l.contains("K0"), "{l}");
     }
     // the pages other than the first draw without trouble
     h.state_mut().page = Page::About;
@@ -362,11 +373,11 @@ fn the_window_shows_starting_then_stopped_when_there_is_no_engine_and_ready_when
     assert_eq!(h.state().status(), EngineStatus::Stopped);
     h.run(); // draws the "not running" banner on the first page
     // the tray starts it again: the window finds it by itself and tells it the settings
-    let cfg = Config { large_model: false, hinglish: false, ..Config::default() };
+    let cfg = Config { model: kb_service::Model::Small, hinglish: false, ..Config::default() };
     cfg.save().unwrap();
-    h.host = Some(Host::start(HostOptions { which: Which::S4, lexicon: cfg.lexicon(), hinglish: true }).unwrap());
+    h.host = Some(Host::start(HostOptions { which: Which::K5, lexicon: cfg.lexicon(), hinglish: true }).unwrap());
     wait(&mut h, "the engine again", |a| a.online);
-    wait(&mut h, "the small model on the new engine", |a| a.which == Which::S0);
+    wait(&mut h, "the small model on the new engine", |a| a.which == Which::K0);
     h.state().link.send(Job::Status);
     wait(&mut h, "Hinglish off on the new engine", |a| !a.seed);
 }

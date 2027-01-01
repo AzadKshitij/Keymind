@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
-use kb_service::{Config, paths};
+use kb_service::{Config, Model, paths};
 use kb_ui::{ModelChoice, Settings};
 
 /// the file of programs where the system-wide suggestions stay off (read by the system-wide module)
@@ -14,10 +14,28 @@ pub(crate) fn exclusions_path() -> PathBuf {
 
 pub(crate) const EXCLUSIONS_HEADER: &str = "# Programs where Keymind stays off. One program name per line, for example:\n# notepad.exe\n";
 
+/// the service's model choice as the settings page shows it
+pub(crate) fn model_choice(model: Model) -> ModelChoice {
+    match model {
+        Model::Large => ModelChoice::Large,
+        Model::Medium => ModelChoice::Medium,
+        Model::Small => ModelChoice::Small,
+    }
+}
+
+/// the settings page's choice as the service saves it
+pub(crate) fn config_model(choice: ModelChoice) -> Model {
+    match choice {
+        ModelChoice::Large => Model::Large,
+        ModelChoice::Medium => Model::Medium,
+        ModelChoice::Small => Model::Small,
+    }
+}
+
 /// what the settings page shows
 pub(crate) fn settings_from(cfg: &Config, start_at_login: bool, learned_count: usize) -> Settings {
     Settings {
-        model: if cfg.large_model { ModelChoice::Large } else { ModelChoice::Small },
+        model: model_choice(cfg.model),
         hinglish: cfg.hinglish,
         autocorrect: cfg.autocorrect,
         show_all: cfg.show_all,
@@ -36,7 +54,7 @@ pub(crate) fn settings_from(cfg: &Config, start_at_login: bool, learned_count: u
 /// change made elsewhere in the meantime (the tray menu) is not undone by a stale copy.
 pub(crate) fn apply_diff(cfg: &mut Config, before: &Settings, after: &Settings) {
     if after.model != before.model {
-        cfg.large_model = after.model == ModelChoice::Large;
+        cfg.model = config_model(after.model);
     }
     if after.hinglish != before.hinglish {
         cfg.hinglish = after.hinglish;
@@ -93,7 +111,7 @@ mod tests {
         after.model = ModelChoice::Small;
         after.hinglish = false;
         apply_diff(&mut cfg, &before, &after);
-        assert!(!cfg.large_model && !cfg.hinglish);
+        assert!(cfg.model == Model::Small && !cfg.hinglish);
         // not touched on the page, so what the tray set in the meantime stays
         assert!(!cfg.autocorrect && !cfg.all_apps);
     }

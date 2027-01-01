@@ -20,7 +20,7 @@ use eframe::egui::{self, Frame, Id, Margin, Stroke};
 use kb_service::{Config, Job, Link, RemoteOptions, Reply, Which, autostart};
 use kb_ui::pages::{about_page, nav, settings_page, type_header};
 use kb_ui::widgets::{ButtonKind, banner, button, next_letters, stat_line, text};
-use kb_ui::{EngineStatus, ModelChoice, Page, Palette, SettingsEvent, Tokens};
+use kb_ui::{EngineStatus, Page, Palette, SettingsEvent, Tokens};
 
 use typing::Typing;
 
@@ -99,7 +99,7 @@ impl App {
             last_poll: Instant::now(),
             online: false,
             down_since: Instant::now(),
-            which: Which::S4,
+            which: Which::K5,
             params: 0,
             learned: 0,
             seed: true,
@@ -113,7 +113,7 @@ impl App {
 
     fn status(&self) -> EngineStatus {
         if self.online {
-            let model = if self.which == Which::S4 { ModelChoice::Large } else { ModelChoice::Small };
+            let model = settings::model_choice(kb_service::Model::from(self.which));
             EngineStatus::Running { model, params: self.params, learned: self.learned }
         } else if self.down_since.elapsed() < STARTING_FOR {
             EngineStatus::Starting

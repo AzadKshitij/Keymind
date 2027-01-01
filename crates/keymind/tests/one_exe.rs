@@ -47,7 +47,7 @@ fn one_program_is_the_tray_then_the_window_and_quitting_leaves_nothing() {
         std::env::set_var("KB_DATA_DIR", &dir);
         std::env::set_var("KB_PORT", "0");
     }
-    let cfg = kb_service::Config { all_apps: false, large_model: false, ..Default::default() };
+    let cfg = kb_service::Config { all_apps: false, model: kb_service::Model::Small, ..Default::default() };
     cfg.save().unwrap();
 
     // 1. started like a double-click: a tray with the engine inside it, and no window

@@ -292,7 +292,7 @@ pub fn overlay_popup(ui: &mut Ui, p: &Palette, prefix: &str, items: &[&str], sel
 // ---- settings ---------------------------------------------------------------------------------------------------------
 
 fn model_card(ui: &mut Ui, p: &Palette, t: &Tokens, width: f32, m: ModelChoice, selected: bool, blurb: &str) -> Response {
-    let height = 92.0 * t.density.max(0.9);
+    let height = 112.0 * t.density.max(1.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let r = CornerRadius::from(t.radius);
     ui.painter().rect_filled(rect, r, if selected { p.accent_soft } else { p.card });
@@ -304,21 +304,25 @@ fn model_card(ui: &mut Ui, p: &Palette, t: &Tokens, width: f32, m: ModelChoice, 
         ui.painter().line_segment([c + vec2(-3.5, 0.5), c + vec2(-1.0, 3.0)], Stroke::new(2.0, p.on_accent));
         ui.painter().line_segment([c + vec2(-1.0, 3.0), c + vec2(4.0, -3.0)], Stroke::new(2.0, p.on_accent));
     }
-    ui.painter().text(rect.left_top() + vec2(14.0, 14.0), Align2::LEFT_TOP, m.name(), FontId::proportional(16.0), p.text);
-    ui.painter().text(rect.right_top() + vec2(-14.0, 14.0), Align2::RIGHT_TOP, m.size(), FontId::proportional(14.0), if selected { p.text } else { p.weak });
+    ui.painter().text(rect.left_top() + vec2(14.0, 12.0), Align2::LEFT_TOP, m.name(), FontId::proportional(16.0), p.text);
+    ui.painter().text(rect.left_top() + vec2(14.0, 34.0), Align2::LEFT_TOP, m.size(), FontId::proportional(13.0), if selected { p.text } else { p.weak });
     let blurb_color = if selected { p.text } else { p.weak };
     let g = ui.painter().layout(blurb.to_string(), FontId::proportional(12.5), blurb_color, width - 28.0);
-    ui.painter().galley(rect.left_top() + vec2(14.0, 40.0), g, blurb_color);
+    ui.painter().galley(rect.left_top() + vec2(14.0, 56.0), g, blurb_color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// the two models as two big cards; true when the choice changed
+/// the three models as three big cards; true when the choice changed
 pub fn model_picker(ui: &mut Ui, p: &Palette, t: &Tokens, m: &mut ModelChoice) -> bool {
     let mut changed = false;
     let gap = ui.spacing().item_spacing.x;
-    let w = ((ui.available_width() - gap) / 2.0).max(150.0);
+    let w = ((ui.available_width() - gap * 2.0) / 3.0).max(110.0);
     ui.horizontal(|ui| {
-        for (choice, blurb) in [(ModelChoice::Large, "Best suggestions and spelling fixes. Still tiny: a few MB of memory."), (ModelChoice::Small, "The lightest. Good for plain words, fewer corrections.")] {
+        for (choice, blurb) in [
+            (ModelChoice::Large, "Best suggestions and spelling fixes."),
+            (ModelChoice::Medium, "More accurate than Small; lighter than Large."),
+            (ModelChoice::Small, "The lightest. Fewer corrections."),
+        ] {
             if model_card(ui, p, t, w, choice, *m == choice, blurb).clicked() && *m != choice {
                 *m = choice;
                 changed = true;
@@ -400,8 +404,9 @@ pub fn tray_menu(ui: &mut Ui, p: &Palette, m: &TrayMenu) {
         item(ui, Some(m.all_apps), "Suggest in all apps", false);
         item(ui, Some(m.start_at_login), "Start at login", false);
         divider(ui, p);
-        item(ui, Some(m.model == ModelChoice::Large), "Large model (3.5 MB)", false);
-        item(ui, Some(m.model == ModelChoice::Small), "Small model (36 KB)", false);
+        for choice in [ModelChoice::Large, ModelChoice::Medium, ModelChoice::Small] {
+            item(ui, Some(m.model == choice), &choice.label(), false);
+        }
         item(ui, Some(m.hinglish), "Hinglish words", false);
         divider(ui, p);
         item(ui, None, "Quit (stops everything)", false);

@@ -15,7 +15,7 @@ pub struct State {
 
 impl State {
     pub fn new() -> State {
-        State { online: false, which: Which::S4, learned: 0, failed: None }
+        State { online: false, which: Which::K5, learned: 0, failed: None }
     }
 
     /// takes in a reply; true if something the menu shows changed
@@ -41,7 +41,11 @@ impl State {
         if !self.online {
             return "Starting...".into();
         }
-        let model = if self.which == Which::S0 { "Small model" } else { "Large model" };
+        let model = match self.which {
+            Which::K0 => "Small model",
+            Which::K4 => "Medium model",
+            Which::K5 => "Large model",
+        };
         match self.learned {
             1 => format!("Ready: {model}, 1 learned word"),
             n => format!("Ready: {model}, {n} learned words"),
@@ -73,7 +77,7 @@ pub enum Change {
 /// the differences between the settings the tray runs on and the ones now on disk
 pub fn changes(old: &Config, new: &Config) -> Vec<Change> {
     let mut v = Vec::new();
-    if old.large_model != new.large_model {
+    if old.model != new.model {
         v.push(Change::Model(new.which()));
     }
     if old.hinglish != new.hinglish {
@@ -105,17 +109,19 @@ mod tests {
     use super::*;
 
     fn ready(which: Which, learned: usize) -> Reply {
-        Reply::Ready { which, params: 3_550_000, learned, seed: true }
+        Reply::Ready { which, params: 6_831_104, learned, seed: true }
     }
 
     #[test]
     fn the_state_follows_what_the_engine_says() {
         let mut s = State::new();
         assert_eq!(s.status_line(), "Starting...");
-        assert!(s.apply(&ready(Which::S4, 3)));
+        assert!(s.apply(&ready(Which::K5, 3)));
         assert_eq!(s.status_line(), "Ready: Large model, 3 learned words");
-        assert!(!s.apply(&ready(Which::S4, 3)), "nothing changed");
-        assert!(s.apply(&ready(Which::S0, 1)));
+        assert!(!s.apply(&ready(Which::K5, 3)), "nothing changed");
+        assert!(s.apply(&ready(Which::K4, 1)));
+        assert_eq!(s.status_line(), "Ready: Medium model, 1 learned word");
+        assert!(s.apply(&ready(Which::K0, 1)));
         assert_eq!(s.status_line(), "Ready: Small model, 1 learned word");
         assert!(s.apply(&Reply::Learned { word: "zorp".into(), count: 4 }));
         assert!(s.status_line().ends_with("4 learned words"));
@@ -130,8 +136,10 @@ mod tests {
     fn a_changed_settings_file_turns_into_the_right_jobs() {
         let a = Config::default();
         assert!(changes(&a, &a).is_empty());
-        let b = Config { large_model: false, all_apps: false, ..a.clone() };
-        assert_eq!(changes(&a, &b), vec![Change::Model(Which::S0), Change::AllApps(false)]);
+        let b = Config { model: kb_service::Model::Small, all_apps: false, ..a.clone() };
+        assert_eq!(changes(&a, &b), vec![Change::Model(Which::K0), Change::AllApps(false)]);
+        let m = Config { model: kb_service::Model::Medium, ..a.clone() };
+        assert_eq!(changes(&a, &m), vec![Change::Model(Which::K4)]);
         let c = Config { hinglish: false, autocorrect: false, show_all: true, ..a.clone() };
         assert_eq!(changes(&a, &c), vec![Change::Hinglish(false), Change::Autocorrect(false)], "show_all is the window's own business");
         let e = Config { more_suggestions: true, ..a.clone() };

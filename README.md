@@ -22,7 +22,7 @@ Private typing suggestions in every app, from a tiny model that runs only on you
 > The pictures in this README come from the component gallery (`kb-gallery`), which draws the real interface with example data.
 
 Keymind finishes your words, predicts the next ones and fixes typos while you type, in **any** text box, using a
-character-level language model of only 36 KB or 3.5 MB. It is a native Rust program with no machine-learning
+character-level language model of only 36 KB, 3.5 MB or 6.8 MB. It is a native Rust program with no machine-learning
 framework, no cloud and no account. What you type never leaves the machine.
 
 ## Features
@@ -35,7 +35,7 @@ framework, no cloud and no account. What you type never leaves the machine.
 - **Three suggestions** (optional): Up / Down choose, Tab takes the chosen one.
 - **Hinglish words** (Hindi in English letters) are never "corrected" and can be completed; the app also learns words you
   type more than once, kept in a local file you can open or forget.
-- **Two models.** *Large* (3.5 MB, better suggestions) and *Small* (36 KB, the lightest).
+- **Three models.** *Large* (6.8 MB, best suggestions), *Medium* (3.5 MB) and *Small* (36 KB, the lightest).
 - **Tiny and quiet.** The tray alone uses about 8 MB of private memory and no CPU while idle (measured on one Windows machine, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)).
 - **One program.** `keymind.exe` is the tray, the window and the system-wide module.
 
@@ -114,7 +114,7 @@ The upstream model is English only, cannot suggest digits, and is silent at the 
 | [`crates/kb-sys`](crates/kb-sys) | system-wide suggestions on Windows |
 | [`crates/kb-window`](crates/kb-window), [`crates/kb-ui`](crates/kb-ui) | the window and the look |
 | [`crates/kb-cli`](crates/kb-cli), [`crates/kb-ffi`](crates/kb-ffi), [`crates/kb-gallery`](crates/kb-gallery) | developer CLI, C interface, component storybook |
-| [`models/`](models) | `s0.kbm`, `s4.kbm`, the Hinglish seed list, provenance |
+| [`models/`](models) | `k0.kbm`, `k4.kbm`, `k5.kbm`, the Hinglish seed list, provenance |
 | [`tools/convert`](tools/convert) | Python script that converts the upstream weights to `.kbm` |
 
 ## Contributing

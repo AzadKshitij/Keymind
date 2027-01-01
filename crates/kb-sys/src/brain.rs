@@ -362,7 +362,7 @@ impl Brain {
         self.push(&c.to_string());
         let mut out = Vec::new();
         if c == ' ' && ended_word {
-            out.push(Out::Send(Job::Fix { ctx: tail(&self.text, CONTEXT) }));
+            out.push(Out::Send(Job::Fix { ctx: tail(&self.text, CONTEXT), complete: self.text.chars().count() <= CONTEXT }));
         } else if ended_word && self.learn && !word.is_empty() {
             out.push(Out::Send(Job::Observe(word)));
         }
@@ -445,7 +445,9 @@ impl Brain {
                     }
                 }
                 if self.learn {
-                    out.push(Out::Send(Job::Observe(committed)));
+                    // a rule fix can span earlier words; only the word just finished is learned
+                    let word = committed.split_whitespace().last().unwrap_or("").to_string();
+                    out.push(Out::Send(Job::Observe(word)));
                 }
                 out
             }
@@ -666,7 +668,7 @@ mod tests {
     fn a_space_after_a_misspelt_word_corrects_it_and_backspace_undoes_it() {
         let mut b = brain();
         let outs = type_str(&mut b, "I will be there tomorow ");
-        let ctx = match outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx }) = o { Some(ctx.clone()) } else { None }) {
+        let ctx = match outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx, .. }) = o { Some(ctx.clone()) } else { None }) {
             Some(c) => c,
             None => panic!("no fix asked for: {outs:?}"),
         };
@@ -688,7 +690,7 @@ mod tests {
     fn a_correction_is_not_applied_if_the_user_has_typed_on() {
         let mut b = brain();
         let outs = type_str(&mut b, "see you tomorow ");
-        let ctx = outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx }) = o { Some(ctx.clone()) } else { None }).unwrap();
+        let ctx = outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx, .. }) = o { Some(ctx.clone()) } else { None }).unwrap();
         type_str(&mut b, "a");
         let outs = b.reply(&Reply::Fixed { ctx, fix: Some(Fixed { typed: "tomorow".into(), fixed: true, applied: "tomorrow".into() }), ms: 0.0 });
         assert!(!outs.iter().any(|o| matches!(o, Out::Replace { .. })));
@@ -697,9 +699,24 @@ mod tests {
         assert!(outs.contains(&Out::Send(Job::Observe("tomorow".into()))));
     }
 
+    #[test]
+    fn a_phrase_fix_observes_only_the_last_word() {
+        let mut b = brain();
+        type_str(&mut b, "zorp zorp ");
+        let ctx = "zorp zorp ".to_string();
+        let outs = b.reply(&Reply::Fixed {
+            ctx,
+            fix: Some(Fixed { typed: "zorp zorp".into(), fixed: true, applied: "Zorp zorp".into() }),
+            ms: 0.0,
+        });
+        assert!(outs.contains(&Out::Replace { delete: 10, insert: "Zorp zorp ".into() }), "{outs:?}");
+        assert!(outs.contains(&Out::Send(Job::Observe("zorp".into()))), "{outs:?}");
+        assert!(!outs.iter().any(|o| matches!(o, Out::Send(Job::Observe(w)) if w.contains(' '))), "{outs:?}");
+    }
+
     fn fix_reply(b: &mut Brain) -> Vec<Out> {
         let outs = type_str(b, "I will be there tomorow ");
-        let ctx = outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx }) = o { Some(ctx.clone()) } else { None }).unwrap();
+        let ctx = outs.iter().rev().find_map(|o| if let Out::Send(Job::Fix { ctx, .. }) = o { Some(ctx.clone()) } else { None }).unwrap();
         b.reply(&Reply::Fixed { ctx, fix: Some(Fixed { typed: "tomorow".into(), fixed: true, applied: "tomorrow".into() }), ms: 0.0 })
     }
 
@@ -805,11 +822,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fix_says_whether_the_context_is_the_whole_text() {
+        let mut b = brain();
+        let outs = type_str(&mut b, "I will be there tomorow ");
+        let fix = outs.iter().rev().find_map(|o| match o {
+            Out::Send(Job::Fix { ctx, complete }) => Some((ctx.clone(), *complete)),
+            _ => None,
+        });
+        assert_eq!(fix, Some(("I will be there tomorow ".into(), true)));
+
+        let mut b = brain();
+        let long = format!("{}please send teh ", "the report to the team is ready ".repeat(10));
+        assert!(long.chars().count() > CONTEXT && long.chars().count() <= KEEP);
+        let outs = type_str(&mut b, &long);
+        let (ctx, complete) = outs
+            .iter()
+            .rev()
+            .find_map(|o| match o {
+                Out::Send(Job::Fix { ctx, complete }) => Some((ctx.clone(), *complete)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!complete);
+        assert_eq!(ctx, tail(b.text(), CONTEXT));
+        assert!(ctx.chars().count() <= CONTEXT);
+    }
+
     /// the brain against the real engine, with replies fed back as the Windows layer would
     #[test]
     fn with_the_real_engine_typing_gives_a_suggestion_and_a_correction() {
         let path = std::env::temp_dir().join(format!("kb_sys_brain_test_{}.txt", std::process::id()));
-        let link = Link::local(Which::S4, path, std::sync::Arc::new(|| {}));
+        let link = Link::local(Which::K5, path, std::sync::Arc::new(|| {}));
         let mut b = brain();
         let run = |b: &mut Brain, outs: Vec<Out>| {
             for o in outs {

@@ -9,7 +9,7 @@ The Rust core was checked against a numpy re-implementation of the authors' refe
 `transformers` model to 5e-5) on the upstream benchmark `makes-sense/keyboard-eval`
 (three seeds, five sets, **11,145 items**):
 
-| Check | Small (36 KB, "S0") | Large (3.55M, "S4") |
+| Check | Small (36 KB, "K0") | Medium (3.55M, "K4") |
 |---|---|---|
 | logits vs numpy, worst absolute difference | 8e-5 | 1e-5 |
 | benchmark items whose output equals the numpy engine | 11,145 / 11,145 | 11,145 / 11,145 |
@@ -18,11 +18,11 @@ The Rust core was checked against a numpy re-implementation of the authors' refe
 
 Those runs were done in the author's workbench, which holds the benchmark files and the numpy reference outputs; neither is
 shipped in this repository (the benchmark mixes licences). This repository's tests re-check the logits against
-`tests/golden_s0.json` and `tests/golden_s4.json` and run the engine on its own sentences.
+`tests/golden_k0.json` and `tests/golden_k4.json` and run the engine on its own sentences.
 
 ## Speed and memory
 
-| | Small | Large |
+| | Small | Medium |
 |---|---|---|
 | cold completion, mean (p95) | 0.3 ms (0.5) | 12-16 ms (20-34) |
 | completion per key while typing, mean | 0.2 ms | 7-10 ms |
@@ -37,7 +37,7 @@ bit-identical with or without AVX2.
 
 | | |
 |---|---|
-| `keymind.exe` | about 11 MB (both models, the window, the icon inside) |
+| `keymind.exe` | about 11 MB (the models, the window, the icon inside) |
 | tray alone, "Suggest in all apps" on | about 8 MB private, about 40 MB working set (mostly the mapped model file), about 16 ms CPU in 10 s idle |
 | window while open | about 95 MB private; a separate process whose memory returns when it closes |
 
@@ -52,7 +52,7 @@ changes about 13 correct words in 10,000 on chat.
 
 ```powershell
 cargo test --release --workspace                       # includes the logits checks against tests/golden_*.json
-cargo run --release -p kb-cli -- suggest models\s4.kbm "see you tomo"
+cargo run --release -p kb-cli -- suggest models\k4.kbm "see you tomo"
 ```
 `kb bench`, `kb parity`, `kb extras` and `kb timing` need the benchmark data (download `makes-sense/keyboard-eval`) and, for
 `bench`, the numpy reference outputs; they are developer tools.

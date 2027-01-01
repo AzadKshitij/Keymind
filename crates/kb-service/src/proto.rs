@@ -9,8 +9,9 @@ pub const VERSION: u32 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Which {
-    S0,
-    S4,
+    K0,
+    K4,
+    K5,
 }
 
 /// first line of a connection, client to engine
@@ -37,7 +38,7 @@ pub enum Job {
     /// "answers for requests up to `seq` are no longer wanted" (the text changed and nothing new is asked)
     Cancel { seq: u64 },
     /// the text before the caret ends with a space that just ended a word
-    Fix { ctx: String },
+    Fix { ctx: String, #[serde(default)] complete: bool },
     /// a word was typed (counted for the personal word list)
     Observe(String),
     SeedOn(bool),
