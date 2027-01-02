@@ -21,7 +21,7 @@ kb-window = { path = "../kb-window" }
 kb-sys = { path = "../kb-sys" }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tray-icon = "0.28.0"
+tray-icon = "0.29.0"
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(windows)'.dependencies]
