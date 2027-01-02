@@ -44,8 +44,24 @@ try {
     if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Force $outDir | Out-Null }
     if (Test-Path $outAbs) { Remove-Item $outAbs -Force }
 
-    $makensis = Get-Command makensis -ErrorAction SilentlyContinue
-    if (-not $makensis) { throw "makensis (NSIS 3) was not found on PATH. Install NSIS, or run on CI where the workflow installs it." }
+    $makensis = $null
+    if ($env:MAKENSIS -and (Test-Path $env:MAKENSIS)) { $makensis = $env:MAKENSIS }
+    if (-not $makensis) {
+        $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+        if ($cmd) { $makensis = $cmd.Source }
+    }
+    if (-not $makensis) {
+        $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"),
+            (Join-Path $env:ProgramFiles "NSIS\makensis.exe"),
+            "C:\ProgramData\chocolatey\bin\makensis.exe",
+            "$env:SystemDrive\Program Files (x86)\NSIS\makensis.exe"
+        )
+        foreach ($c in $candidates) {
+            if ($c -and (Test-Path $c)) { $makensis = $c; break }
+        }
+    }
+    if (-not $makensis) { throw "makensis (NSIS 3) was not found on PATH or in the default install folders. Install NSIS, or set MAKENSIS to makensis.exe." }
 
     $sizeKb = [math]::Ceiling(((Get-Item $exePath).Length + 400000) / 1024)
     $nsisArgs = @(
@@ -60,7 +76,7 @@ try {
         $script
     )
     Write-Host "Compiling installer $outAbs..."
-    & $makensis.Source @nsisArgs
+    & $makensis @nsisArgs
     if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
     if (-not (Test-Path $outAbs)) { throw "Installer was not produced: $outAbs" }
 
