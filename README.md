@@ -12,7 +12,7 @@ Private typing suggestions in every app, from a tiny model that runs only on you
   <a href="https://github.com/AzadKshitij/Keymind/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/AzadKshitij/Keymind/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Rust" src="https://img.shields.io/badge/rust-edition%202024-orange">
   <img alt="Platform: Windows" src="https://img.shields.io/badge/system--wide-Windows-0078D4">
-  <img alt="No network" src="https://img.shields.io/badge/network-none-success">
+  <img alt="Network: update check only" src="https://img.shields.io/badge/network-update%20check%20only-blue">
 </p>
 
 <p align="center">
@@ -44,10 +44,25 @@ framework, no cloud and no account. What you type never leaves the machine.
   <img src="assets/screenshots/tray-menu-dark.png" alt="The tray menu" width="24%">
 </p>
 
-## Install
+## Install and update
 
-There are no releases yet. Build it yourself (below); a release workflow is included for when there are.
-Binaries will be unsigned, so Windows SmartScreen may warn the first time.
+Download `Keymind-Setup-<version>.exe` from [GitHub Releases](https://github.com/AzadKshitij/Keymind/releases/latest)
+and run it. It installs for your user only (no administrator rights) into
+`%LOCALAPPDATA%\Programs\Keymind`, adds a Start menu shortcut and an Add/Remove Programs entry. Running a newer
+installer over an older Keymind — including the earlier portable zip builds — stops the old copy, replaces it in
+place, keeps your settings and learned words in `%LOCALAPPDATA%\Keymind`, and moves an existing *Start at login*
+entry to the new path. Binaries are unsigned, so Windows SmartScreen may warn the first time.
+
+You can also update from inside the app: tray menu → **Check for updates...**, or `keymind --check-update` /
+`keymind --update`. The updater downloads `keymind-update.json` and the installer from GitHub Releases over HTTPS,
+checks the SHA-256, runs the silent installer and starts the new version.
+
+Build the installer yourself with NSIS (`makensis` on PATH):
+
+```powershell
+.\tools\installer\build-installer.ps1      # -> dist\Keymind-Setup-<version>.exe
+.\tools\release\build-release.ps1           # tests + exe + zip + installer + update manifest
+```
 
 ## Build and run
 
@@ -69,13 +84,19 @@ The models are already in [`models/`](models) and built into the program, so not
 | `keymind --window` | the window only (started by the tray) |
 | `keymind --quit` | close everything |
 | `keymind --selftest` | exercise every tray menu choice without a mouse; exit code 0 means all passed |
+| `keymind --check-update` | ask the release feed if a newer version exists (exit code 10 if there is one) |
+| `keymind --update` | download, verify and install the newest release, then start it again |
 
 ## Privacy
 
-- No network code and no telemetry. The engine listens on `127.0.0.1` only, and clients must send a random secret.
+- No telemetry and no cloud suggestions. The engine listens on `127.0.0.1` only, and clients must send a random secret.
+- The only network request is an update check you ask for (tray menu **Check for updates...** or
+  `--check-update` / `--update`): it downloads the release manifest and installer from GitHub over HTTPS and verifies
+  the installer's SHA-256. Nothing you type is ever sent.
 - Password boxes (Win32 password style and UI Automation `IsPassword`), password managers and Remote Desktop are never followed;
   you can add more programs to an exclusion list.
-- The only thing written to disk is your list of learned words, and only from boxes known not to be password boxes.
+- The only thing written to disk is your list of learned words, and only from boxes known not to be password boxes;
+  updaters also keep a verified installer under `%LOCALAPPDATA%\Keymind\updates`.
 
 Details and limits: [docs/PRIVACY.md](docs/PRIVACY.md).
 
@@ -116,6 +137,8 @@ The upstream model is English only, cannot suggest digits, and is silent at the 
 | [`crates/kb-cli`](crates/kb-cli), [`crates/kb-ffi`](crates/kb-ffi), [`crates/kb-gallery`](crates/kb-gallery) | developer CLI, C interface, component storybook |
 | [`models/`](models) | `k0.kbm`, `k4.kbm`, `k5.kbm`, the Hinglish seed list, provenance |
 | [`tools/convert`](tools/convert) | Python script that converts the upstream weights to `.kbm` |
+| [`tools/installer`](tools/installer), [`tools/update`](tools/update), [`tools/release`](tools/release) | NSIS installer/upgrader, update manifest, local release build |
+| [`docs/RELEASING.md`](docs/RELEASING.md) | Release and auto-update pipeline |
 
 ## Contributing
 

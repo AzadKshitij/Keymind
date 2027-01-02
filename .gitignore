@@ -1,5 +1,6 @@
 # build output
 /target/
+/dist/
 
 # the converter's downloaded upstream files and Python caches
 /tools/convert/.upstream/

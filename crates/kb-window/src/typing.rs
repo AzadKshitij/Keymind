@@ -259,7 +259,10 @@ impl Typing {
             self.undo = None;
         }
         if word_ended {
-            link.send(Job::Fix { ctx: self.chars_before_caret(300), complete: self.caret <= 300 });
+            // request_suggestions below takes this number for the space's `Suggest`, so the engine can tell when
+            // this fix has already been typed past
+            let seq = self.seq + 1;
+            link.send(Job::Fix { ctx: self.chars_before_caret(300), complete: self.caret <= 300, seq });
         } else if inserted.is_some() && self.text.chars().take(self.caret).last().is_some_and(|c| !is_word_char(c)) {
             // punctuation or a newline also ends a word: count it for the personal list
             let words: Vec<String> = self.chars_before_caret(60).rsplit(|c: char| !is_word_char(c)).filter(|w| !w.is_empty()).take(1).map(str::to_string).collect();

@@ -96,29 +96,78 @@ fn select_and_type(delete: usize, insert: &str) -> Vec<Vec<INPUT>> {
     groups
 }
 
+/// the foreground window as a plain handle value
+pub fn foreground_window() -> isize {
+    // SAFETY: a plain query
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// true when the user has not typed, clicked or switched windows since `mark` was taken, and the window is still the
+/// one the correction was meant for
+fn still_valid(mark: u64, window: isize) -> bool {
+    crate::win::hook::input_seq() == mark && foreground_window() == window
+}
+
 /// press Backspace `delete` times and then type `insert`: as one batch so nothing the user types lands in between, or,
 /// for programs that cannot take it that fast (see [`paced_target`]), one key at a time
 pub fn replace(delete: usize, insert: &str) {
+    let mark = crate::win::hook::input_seq();
+    let window = foreground_window();
+    let _ = replace_checked(delete, insert, mark, window);
+}
+
+/// Like [`replace`], but only carries it out while nothing has changed since `mark` and the foreground window is still
+/// `window`. A correction that the user has already typed past is dropped instead of corrupting the text. Returns
+/// false when it was dropped (or when `SendInput` refused the events); the caller should then forget what it thought
+/// the text was.
+pub fn replace_checked(delete: usize, insert: &str, mark: u64, window: isize) -> bool {
     let v = events(delete, insert);
     if v.is_empty() {
-        return;
+        return true;
+    }
+    if !still_valid(mark, window) {
+        return false;
     }
     if paced_target() {
-        // a correction replaces text by typing over a selection; deleting alone (nothing to type) is plain Backspaces
-        let groups = if delete > 0 && !insert.is_empty() { select_and_type(delete, insert) } else { v.chunks_exact(2).map(|p| p.to_vec()).collect() };
-        for g in groups {
-            // SAFETY: `g` is a valid slice of INPUT, and the size is that of one INPUT
-            unsafe {
-                SendInput(&g, std::mem::size_of::<INPUT>() as i32);
+        // A correction replaces the word by selecting it (Shift+Left) and typing over the selection. That has no
+        // Backspace in it, so it can go in one batch: the browser sees the keys in order and the user has no gap to
+        // type into. Only a pure deletion (plain Backspaces) still needs one key at a time.
+        if !insert.is_empty() {
+            let all: Vec<INPUT> = if delete > 0 {
+                select_and_type(delete, insert).into_iter().flatten().collect()
+            } else {
+                v
+            };
+            if !still_valid(mark, window) {
+                return false;
             }
-            std::thread::sleep(PACE);
+            // SAFETY: `all` is a valid slice of INPUT, and the size is that of one INPUT
+            let sent = unsafe { SendInput(&all, std::mem::size_of::<INPUT>() as i32) };
+            return sent as usize == all.len();
         }
-        return;
+        let groups: Vec<Vec<INPUT>> = v.chunks_exact(2).map(|p| p.to_vec()).collect();
+        let n = groups.len();
+        for (i, g) in groups.into_iter().enumerate() {
+            if !still_valid(mark, window) {
+                return false;
+            }
+            // SAFETY: `g` is a valid slice of INPUT, and the size is that of one INPUT
+            let sent = unsafe { SendInput(&g, std::mem::size_of::<INPUT>() as i32) };
+            if sent as usize != g.len() {
+                return false;
+            }
+            if i + 1 < n {
+                std::thread::sleep(PACE);
+            }
+        }
+        return true;
+    }
+    if !still_valid(mark, window) {
+        return false;
     }
     // SAFETY: `v` is a valid slice of INPUT, and the size is that of one INPUT
-    unsafe {
-        SendInput(&v, std::mem::size_of::<INPUT>() as i32);
-    }
+    let sent = unsafe { SendInput(&v, std::mem::size_of::<INPUT>() as i32) };
+    sent as usize == v.len()
 }
 
 #[cfg(test)]
@@ -152,6 +201,12 @@ mod tests {
         assert_eq!(k(3, 0).dwFlags, KEYEVENTF_KEYUP);
         assert_eq!(k(4, 0).wScan, 'a' as u16);
         assert!(g.iter().flatten().all(|e| unsafe { e.Anonymous.ki.dwExtraInfo } == MARK));
+    }
+
+    #[test]
+    fn a_replacement_whose_guard_has_moved_on_never_calls_send_input() {
+        // an impossible input mark: the call must bail out before touching the keyboard
+        assert!(!replace_checked(2, "ab", u64::MAX, foreground_window()));
     }
 
     #[test]

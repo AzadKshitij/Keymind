@@ -31,6 +31,19 @@ pub static LAST_CLICK_Y: AtomicI32 = AtomicI32::new(0);
 
 /// counts the times the focus may have moved; the inspector reports the count its answer is good for
 pub static PENDING_SEQ: AtomicU64 = AtomicU64::new(0);
+/// counts real user input (key presses, clicks, focus changes). A fix is only injected when this has not changed
+/// since the space was typed: any typing after the space makes the correction stale.
+pub static INPUT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// the current user-input counter
+pub fn input_seq() -> u64 {
+    INPUT_SEQ.load(Ordering::Acquire)
+}
+
+/// note a real user input event (our own injected events are marked and never counted)
+fn note_input() {
+    INPUT_SEQ.fetch_add(1, Ordering::AcqRel);
+}
 
 // the channels are set when the hooks start and cleared when they end, so that the library can be started again
 static TX: Mutex<Option<Sender<Ev>>> = Mutex::new(None);
@@ -68,7 +81,7 @@ pub fn reset() {
 
 fn send(k: Key) {
     if let Some(tx) = locked(&TX).as_ref() {
-        let _ = tx.send(Ev::Key(k));
+        let _ = tx.send(Ev::Key(k, input_seq()));
     }
 }
 
@@ -211,6 +224,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         if counts {
             let msg = wp.0 as u32;
             if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                note_input();
                 if on_key_down(k) {
                     return LRESULT(1);
                 }
@@ -231,6 +245,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     if code == HC_ACTION as i32 {
         let msg = wp.0 as u32;
         if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN {
+            note_input();
             // SAFETY: for HC_ACTION, lParam points to a MSLLHOOKSTRUCT that lives for the call
             let m = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
             LAST_CLICK_X.store(m.pt.x, Ordering::Relaxed);
@@ -244,7 +259,11 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
-unsafe extern "system" fn focus_proc(_h: HWINEVENTHOOK, _event: u32, _hwnd: HWND, _id_object: i32, _id_child: i32, _thread: u32, _time: u32) {
+unsafe extern "system" fn focus_proc(_h: HWINEVENTHOOK, event: u32, _hwnd: HWND, _id_object: i32, _id_child: i32, _thread: u32, _time: u32) {
+    // a window switch: a correction meant for the old window must never be typed into the new one
+    if event == EVENT_SYSTEM_FOREGROUND {
+        note_input();
+    }
     pending();
 }
 

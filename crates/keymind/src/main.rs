@@ -11,6 +11,7 @@
 mod mode;
 mod model;
 mod os;
+mod update;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray;
 
@@ -69,6 +70,14 @@ fn main() {
             os::attach_console();
             println!("keymind {}", env!("CARGO_PKG_VERSION"));
             0
+        }
+        Mode::CheckUpdate => {
+            os::attach_console();
+            update::run_check()
+        }
+        Mode::Update => {
+            os::attach_console();
+            update::run_update()
         }
     };
     std::process::exit(code);

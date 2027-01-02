@@ -116,6 +116,10 @@ keys into the text before the caret; the engine answers as for any client; the a
 never takes the focus and ignores clicks, placed from the caret position that UI Automation (or the window's own caret)
 reports and moved as the caret moves; accepting and correcting are done by sending keystrokes (`SendInput`, Unicode events,
 so every layout works). The hook callbacks only queue the key and read two flags, because Windows drops slow hooks.
+The typing path asks only for the immediate completion; the beam alternatives and next letters are computed after a
+short pause and cancelled by the next key, so fast typing is never held up by them. A correction is applied only when
+nothing has been typed, clicked or switched since the space, and in browsers it is sent as one selection-over-typing batch
+rather than a key at a time, leaving no gap for the next word to land in the middle of it.
 
 **Where it does not help, on purpose.**
 * Password boxes (the Win32 password style, and UI Automation's `IsPassword` for browsers and modern apps), and
@@ -145,6 +149,19 @@ so every layout works). The hook callbacks only queue the key and read two flags
 | `keymind.exe` | 11.4 MB (both models, the window, the icon inside) |
 | tray alone (engine inside, "Suggest in all apps" on) | 8 MB private, about 40 MB working set (mostly the mapped model file), 21 threads, about 16 ms of CPU in 10 s idle |
 | window while open | about 95 MB private; it is a separate process and its memory is returned when it closes |
+
+### Installer and updates
+
+The Windows installer (`tools/installer/keymind.nsi`, built by `tools/installer/build-installer.ps1` with NSIS) is a
+per-user install into `%LOCALAPPDATA%\Programs\Keymind` with a Start menu shortcut and an Add/Remove Programs entry.
+Running it over an older copy (installed or portable) first asks the running `keymind.exe` to quit, force-stops any
+leftover process, replaces the executable, keeps all data in `%LOCALAPPDATA%\Keymind`, and updates an existing
+Start-at-login entry to point at the installed copy. `tools/release/build-release.ps1` builds the installer, portable
+zip, `keymind-update.json` and SHA-256 files; `.github/workflows/release.yml` does the same for a `v*` tag, tests the
+installer silently, and publishes every asset to the GitHub release. The app's `update` module (used by the tray's
+**Check for updates...** item and `--check-update` / `--update`) fetches `keymind-update.json` with Windows' `curl.exe`,
+compares versions, downloads the installer, verifies its SHA-256, and hands it to a detached PowerShell helper that
+runs the silent installer and starts the installed copy again. See [RELEASING.md](RELEASING.md).
 
 ### Tests
 

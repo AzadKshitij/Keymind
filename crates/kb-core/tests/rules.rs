@@ -63,6 +63,16 @@ fn fix_options_uses_rules_for_trailing_words() {
     let f = kb.fix_options("I will be there tomorow ").unwrap();
     assert_eq!((f.status, f.applied.as_str(), f.typed.as_str()), (FixStatus::Fixed, "tomorrow", "tomorow"));
     assert!(f.options.iter().any(|r| r.word == "tomorrow"));
+
+    // a rule change to an earlier word must not hide a typo in the last word
+    let f = kb.fix_options("please send me the report direcly ").unwrap();
+    assert_eq!(f.status, FixStatus::Fixed);
+    assert_eq!(f.applied, "Please send me the report directly");
+    assert_eq!(f.typed, "please send me the report direcly");
+
+    // a unique likely one-edit candidate is fixed without consulting the model
+    let f = kb.fix_options("I will be there direcly ").unwrap();
+    assert_eq!((f.status, f.applied.as_str(), f.typed.as_str()), (FixStatus::Fixed, "directly", "direcly"));
 }
 
 #[test]

@@ -1,7 +1,23 @@
 //! The model file (.kbm) and the forward pass: a Llama-style character LM (RMSNorm, RoPE, SwiGLU, tied embeddings)
 //! with int8 weights and a KV cache. Weights stay int8 in memory; each dot product widens on the fly.
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Counts tokens run through the network. Atomic so one loaded model can be used from several threads (the
+/// candidate tails of a typo fix run in parallel on the same weights).
+pub struct TokensRun(AtomicU64);
+
+impl TokensRun {
+    fn new() -> TokensRun {
+        TokensRun(AtomicU64::new(0))
+    }
+    pub fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+    fn add(&self, n: u64) {
+        self.0.fetch_add(n, Ordering::Relaxed);
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -65,7 +81,7 @@ pub struct Model {
     sin: Vec<f32>,
     avx2: bool,
     /// tokens pushed through the network since creation (for cost accounting)
-    pub tokens_run: Cell<u64>,
+    pub tokens_run: TokensRun,
 }
 
 /// Keys and values of the positions already processed, for every layer: `[layer][cap][d]`.
@@ -294,7 +310,7 @@ impl Model {
                 sin[p * half + i] = a.sin();
             }
         }
-        let model = Model { cfg, buf, embed, layers, norm, cos, sin, avx2: has_avx2(), tokens_run: Cell::new(0) };
+        let model = Model { cfg, buf, embed, layers, norm, cos, sin, avx2: has_avx2(), tokens_run: TokensRun::new() };
         Ok(Loaded { model, rules, words })
     }
 
@@ -327,7 +343,7 @@ impl Model {
         let nb = base.map_or(0, |b| b.len);
         let n0 = tail.len;
         assert!(nb + n0 + t <= c.ctx && n0 + t <= tail.cap, "sequence too long for the context or the state");
-        self.tokens_run.set(self.tokens_run.get() + t as u64);
+        self.tokens_run.add(t as u64);
         if t == 0 {
             return Vec::new();
         }

@@ -14,18 +14,49 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p keymind
-      - name: Package
+
+      - name: Check the tag matches the Cargo version
         shell: pwsh
         run: |
-          $name = "keymind-${{ github.ref_name }}-windows-x64"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target/release/keymind.exe, LICENSE, NOTICE, THIRD_PARTY_LICENSES.md, README.md $name
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
-          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File "$name.zip.sha256" -Encoding ascii
-      - name: Publish the release
+          $tag = "${{ github.ref_name }}"
+          $cargo = Get-Content Cargo.toml -Raw
+          $m = [regex]::Match($cargo, '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"')
+          if (-not $m.Success) { throw "could not read the workspace version" }
+          $version = $m.Groups[1].Value
+          if ($tag -ne "v$version") { throw "tag $tag does not match Cargo version $version; bump Cargo.toml first" }
+          Write-Host "Version $version"
+
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --no-progress -y
+
+      - name: Build, test and package
+        shell: pwsh
+        run: |
+          ./tools/release/build-release.ps1
+
+      - name: Smoke-test the installer silently
+        shell: pwsh
+        run: |
+          $cargo = Get-Content Cargo.toml -Raw
+          $version = [regex]::Match($cargo, '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"').Groups[1].Value
+          $setup = Join-Path (Get-Location) "dist\Keymind-Setup-$version.exe"
+          $temp = Join-Path $env:RUNNER_TEMP "keymind-install-test"
+          if (Test-Path $temp) { Remove-Item $temp -Recurse -Force }
+          $p = Start-Process -FilePath $setup -ArgumentList "/S", "/D=$temp" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $temp "keymind.exe"))) { throw "keymind.exe was not installed" }
+          $v = Start-Process -FilePath (Join-Path $temp "keymind.exe") -ArgumentList "--version" -NoNewWindow -Wait -PassThru
+          if ($v.ExitCode -ne 0) { throw "installed keymind --version failed" }
+          $u = Start-Process -FilePath (Join-Path $temp "uninstall.exe") -ArgumentList "/S", "/D=$temp" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
+
+      - name: Publish the release and update manifest
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" keymind-*.zip keymind-*.zip.sha256 --title "Keymind ${{ github.ref_name }}" --generate-notes --notes "The executable is not code-signed, so Windows SmartScreen may warn. Models by makes-sense (Apache-2.0), see NOTICE."
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          Write-Host "Uploading: $($files -join ', ')"
+          & gh release create "${{ github.ref_name }}" @files --title "Keymind ${{ github.ref_name }}" --generate-notes --notes "The executable is not code-signed, so Windows SmartScreen may warn. Models by makes-sense (Apache-2.0), see NOTICE. Run Keymind-Setup-*.exe to install or update in place; existing settings and learned words are kept."
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

@@ -196,7 +196,12 @@ impl Brain {
     fn ask(&mut self) -> Out {
         self.seq += 1;
         self.greedy.clear();
-        Out::Send(Job::Suggest { seq: self.seq, ctx: tail(&self.text, CONTEXT), want_all: self.more, words: self.words })
+        let ctx = tail(&self.text, CONTEXT);
+        if self.more {
+            Out::Send(Job::Suggest { seq: self.seq, ctx, want_all: true, words: self.words })
+        } else {
+            Out::Send(Job::SuggestQuick { seq: self.seq, ctx, words: self.words })
+        }
     }
 
     fn push(&mut self, s: &str) {
@@ -362,7 +367,9 @@ impl Brain {
         self.push(&c.to_string());
         let mut out = Vec::new();
         if c == ' ' && ended_word {
-            out.push(Out::Send(Job::Fix { ctx: tail(&self.text, CONTEXT), complete: self.text.chars().count() <= CONTEXT }));
+            // the suggestion asked for just below takes number `self.seq + 1`; the engine checks the fix against it
+            let seq = self.seq + 1;
+            out.push(Out::Send(Job::Fix { ctx: tail(&self.text, CONTEXT), complete: self.text.chars().count() <= CONTEXT, seq }));
         } else if ended_word && self.learn && !word.is_empty() {
             out.push(Out::Send(Job::Observe(word)));
         }
@@ -481,7 +488,7 @@ mod tests {
     }
 
     fn last_seq(outs: &[Out]) -> u64 {
-        outs.iter().rev().find_map(|o| if let Out::Send(Job::Suggest { seq, .. }) = o { Some(*seq) } else { None }).expect("a suggestion was asked for")
+        outs.iter().rev().find_map(|o| if let Out::Send(Job::Suggest { seq, .. } | Job::SuggestQuick { seq, .. }) = o { Some(*seq) } else { None }).expect("a suggestion was asked for")
     }
 
     #[test]
@@ -490,7 +497,7 @@ mod tests {
         let outs = type_str(&mut b, "see you tomo");
         assert_eq!(b.text(), "see you tomo");
         match outs.last().unwrap() {
-            Out::Send(Job::Suggest { ctx, want_all, .. }) => assert!(ctx == "see you tomo" && !want_all),
+            Out::Send(Job::SuggestQuick { ctx, words, .. }) => assert!(ctx == "see you tomo" && !words),
             o => panic!("{o:?}"),
         }
     }
@@ -515,13 +522,13 @@ mod tests {
         b.reply(&quick(seq, Some("n")));
         let outs = b.key(Key::Tab { swallowed: true });
         assert_eq!(b.text(), "have been");
-        assert!(!outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. }))), "nothing is asked for the finished word");
+        assert!(!outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. } | Job::SuggestQuick { .. }))), "nothing is asked for the finished word");
         // an answer that was already on its way (for the old text) must not bring the box back
         assert!(b.reply(&quick(seq, Some("s"))).is_empty());
         assert!(!b.tab_is_accept());
         // the next key starts asking again
         let outs = b.key(Key::Char('s'));
-        assert!(outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. }))));
+        assert!(outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. } | Job::SuggestQuick { .. }))));
     }
 
     fn words_brain() -> Brain {
@@ -533,9 +540,9 @@ mod tests {
     #[test]
     fn the_engine_is_told_whether_several_words_are_wanted() {
         let mut b = brain();
-        assert!(matches!(type_str(&mut b, "a").last(), Some(Out::Send(Job::Suggest { words: false, .. }))));
+        assert!(matches!(type_str(&mut b, "a").last(), Some(Out::Send(Job::SuggestQuick { words: false, .. }))));
         b.set_words(true);
-        assert!(matches!(type_str(&mut b, "b").last(), Some(Out::Send(Job::Suggest { words: true, .. }))));
+        assert!(matches!(type_str(&mut b, "b").last(), Some(Out::Send(Job::SuggestQuick { words: true, .. }))));
     }
 
     #[test]
@@ -567,7 +574,7 @@ mod tests {
         let seq = last_seq(&type_str(&mut b, "see you tomo"));
         b.reply(&quick(seq, Some("rrow and")));
         let outs = b.key(Key::Tab { swallowed: true });
-        assert!(!outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. }))));
+        assert!(!outs.iter().any(|o| matches!(o, Out::Send(Job::Suggest { .. } | Job::SuggestQuick { .. }))));
         assert!(b.reply(&quick(seq, Some("rrow"))).is_empty());
         assert!(b.tab_is_accept(), "the rest of the phrase is still on offer");
     }
@@ -641,7 +648,7 @@ mod tests {
         type_str(&mut b, "helo");
         let outs = b.key(Key::Backspace { swallowed: false });
         assert_eq!(b.text(), "hel");
-        assert!(matches!(outs.last(), Some(Out::Send(Job::Suggest { .. }))));
+        assert!(matches!(outs.last(), Some(Out::Send(Job::Suggest { .. } | Job::SuggestQuick { .. }))));
         let mut b = brain();
         assert!(b.key(Key::Backspace { swallowed: false }).is_empty());
         assert_eq!(b.text(), "");
@@ -817,7 +824,7 @@ mod tests {
         assert!(b.text().chars().count() <= KEEP && b.text().starts_with("word"));
         let outs = type_str(&mut b, "x");
         match outs.last().unwrap() {
-            Out::Send(Job::Suggest { ctx, .. }) => assert!(ctx.chars().count() <= CONTEXT),
+            Out::Send(Job::Suggest { ctx, .. } | Job::SuggestQuick { ctx, .. }) => assert!(ctx.chars().count() <= CONTEXT),
             o => panic!("{o:?}"),
         }
     }
@@ -827,7 +834,7 @@ mod tests {
         let mut b = brain();
         let outs = type_str(&mut b, "I will be there tomorow ");
         let fix = outs.iter().rev().find_map(|o| match o {
-            Out::Send(Job::Fix { ctx, complete }) => Some((ctx.clone(), *complete)),
+            Out::Send(Job::Fix { ctx, complete, .. }) => Some((ctx.clone(), *complete)),
             _ => None,
         });
         assert_eq!(fix, Some(("I will be there tomorow ".into(), true)));
@@ -840,7 +847,7 @@ mod tests {
             .iter()
             .rev()
             .find_map(|o| match o {
-                Out::Send(Job::Fix { ctx, complete }) => Some((ctx.clone(), *complete)),
+                Out::Send(Job::Fix { ctx, complete, .. }) => Some((ctx.clone(), *complete)),
                 _ => None,
             })
             .unwrap();

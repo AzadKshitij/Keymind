@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use kb_service::{Link, RemoteOptions, Wake, Which, paths};
+use kb_service::{Fixed, Job, Link, RemoteOptions, Reply, Wake, Which, paths};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
 
@@ -29,7 +29,8 @@ use crate::brain::{Brain, Key, Out};
 use focus::Verdict;
 
 pub enum Ev {
-    Key(Key),
+    /// a key from the hook; the number is the user-input counter right after that key
+    Key(Key, u64),
     /// the focus may have moved: follow nothing until the verdict arrives (the number counts these events)
     Pending(u64),
     /// the verdict, and the number of the newest `Pending` it is good for
@@ -46,18 +47,49 @@ pub enum Ev {
     Stop,
 }
 
-/// carry out what the brain decided
-fn perform(outs: Vec<Out>, link: &Link) {
+/// where things stood when a fix was asked for: a fix may only be applied while the user has not typed, clicked or
+/// switched windows since, and the same window still has the focus
+struct FixGuard {
+    ctx: String,
+    mark: u64,
+    window: isize,
+}
+
+/// carry out what the brain decided; returns false when a correction had to be dropped and everything should be
+/// forgotten (the text in the program no longer matches what the brain recorded)
+#[allow(clippy::too_many_arguments)]
+fn perform(outs: Vec<Out>, link: &Link, brain: &mut Brain, guards: &mut Vec<FixGuard>, inject_guard: &mut Option<(u64, isize)>, key_mark: u64) -> bool {
     for o in outs {
         match o {
-            Out::Send(j) => link.send(j),
+            Out::Send(job) => {
+                if let Job::Fix { ref ctx, .. } = job {
+                    guards.push(FixGuard { ctx: ctx.clone(), mark: key_mark, window: inject::foreground_window() });
+                }
+                link.send(job);
+            }
             Out::Show { prefix, items, sel } => overlay::show(&prefix, &items, sel),
             Out::Arrow { down } => inject::arrow(down),
             Out::Hide => overlay::hide(),
             Out::Type(s) => inject::replace(0, &s),
-            Out::Replace { delete, insert } => inject::replace(delete, &insert),
+            Out::Replace { delete, insert } => {
+                let (mark, window) = inject_guard.take().unwrap_or_else(|| (hook::input_seq(), inject::foreground_window()));
+                if !inject::replace_checked(delete, &insert, mark, window) {
+                    // the user typed, clicked or switched away while this was being applied: forget the text and
+                    // wait for the next box/key so nothing later is corrected against a wrong record
+                    guards.clear();
+                    for o in brain.reset() {
+                        match o {
+                            Out::Send(j) => link.send(j),
+                            Out::Hide => overlay::hide(),
+                            _ => {}
+                        }
+                    }
+                    return false;
+                }
+            }
         }
     }
+    true
 }
 
 fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, more: bool, words: bool) {
@@ -70,7 +102,10 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
     // or the first letters of a word would be missing from what is followed (and a correction would leave them behind).
     let mut newest = 0u64;
     let mut waiting = false;
-    let mut held: Vec<Key> = Vec::new();
+    let mut held: Vec<(Key, u64)> = Vec::new();
+    let mut guards: Vec<FixGuard> = Vec::new();
+    let mut inject_guard: Option<(u64, isize)> = None;
+    let mut key_mark = hook::input_seq();
     while let Ok(ev) = rx.recv() {
         let mut outs = match ev {
             Ev::Stop => break,
@@ -80,16 +115,22 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
             }
             Ev::More(on) => brain.set_more(on),
             Ev::Words(on) => brain.set_words(on),
-            Ev::Key(k) if waiting => {
+            Ev::Key(k, mark) if waiting => {
                 if held.len() < 256 {
-                    held.push(k);
+                    held.push((k, mark));
                 }
                 continue;
             }
-            Ev::Key(k) => brain.key(k),
+            Ev::Key(k, mark) => {
+                // remember the input counter of the key being handled, so a fix started by it can tell whether
+                // anything was typed after it (even before the next key event is processed here)
+                key_mark = mark;
+                brain.key(k)
+            }
             Ev::Pending(n) => {
                 newest = n;
                 waiting = true;
+                guards.clear();
                 focus::forget_caret();
                 brain.set_focus(false, false)
             }
@@ -97,7 +138,8 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
             Ev::Focus(v, _) => {
                 waiting = false;
                 let mut o = brain.set_focus(v.allowed, v.learn);
-                for k in held.drain(..) {
+                for (k, m) in held.drain(..) {
+                    key_mark = m;
                     o.extend(brain.key(k));
                 }
                 o
@@ -105,7 +147,31 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
             Ev::Wake => {
                 let mut all = Vec::new();
                 while let Ok(r) = link.try_recv() {
-                    all.extend(brain.reply(&r));
+                    match r {
+                        Reply::Fixed { ctx, fix: Some(f), ms } => {
+                            let guard = guards.iter().position(|g| g.ctx == ctx).map(|i| guards.remove(i));
+                            let ok = guard.as_ref().is_some_and(|g| hook::input_seq() == g.mark && inject::foreground_window() == g.window);
+                            let reply = if ok {
+                                Reply::Fixed { ctx, fix: Some(f), ms }
+                            } else {
+                                // stale, or for a window that lost the focus: never type it, but still count the word
+                                let word = f.typed;
+                                Reply::Fixed { ctx, fix: Some(Fixed { fixed: false, typed: word.clone(), applied: word }), ms }
+                            };
+                            let got = brain.reply(&reply);
+                            if ok && got.iter().any(|o| matches!(o, Out::Replace { .. })) {
+                                if let Some(g) = guard {
+                                    inject_guard = Some((g.mark, g.window));
+                                }
+                            }
+                            all.extend(got);
+                        }
+                        Reply::Fixed { ctx, fix: None, ms } => {
+                            guards.retain(|g| g.ctx != ctx);
+                            all.extend(brain.reply(&Reply::Fixed { ctx, fix: None, ms }));
+                        }
+                        r => all.extend(brain.reply(&r)),
+                    }
                 }
                 all
             }
@@ -115,7 +181,7 @@ fn worker(rx: Receiver<Ev>, link: Link, track: Sender<()>, autocorrect: bool, mo
         if outs.iter().any(|o| matches!(o, Out::Show { .. })) {
             let _ = track.send(()); // find the caret again, so the box follows it
         }
-        perform(outs, &link);
+        let _ = perform(outs, &link, &mut brain, &mut guards, &mut inject_guard, key_mark);
         hook::TAB_SWALLOW.store(brain.tab_is_accept(), Ordering::Release);
         hook::NAV_SWALLOW.store(brain.nav_is_choice(), Ordering::Release);
         hook::UNDO_SWALLOW.store(brain.backspace_is_undo(), Ordering::Release);

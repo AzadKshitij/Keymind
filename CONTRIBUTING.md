@@ -5,9 +5,9 @@ program small, fast when idle, and private?
 
 ## Ground rules
 
-* **Privacy first.** No network access, no telemetry, no writing typed text to disk beyond the learned-words
-  list. A change that touches `kb-sys` (the key hook) gets extra care: password boxes and password managers must
-  stay excluded.
+* **Privacy first.** No telemetry or cloud typing services; the only network call is an update the user asks for,
+  and no typed text is written to disk beyond the learned-words list. A change that touches `kb-sys` (the key hook)
+  gets extra care: password boxes and password managers must stay excluded.
 * **Be kind.** See the [Code of Conduct](CODE_OF_CONDUCT.md).
 * **Security problems** go through [SECURITY.md](SECURITY.md), not a public issue.
 * By contributing you agree that your work is released under the [Apache License 2.0](LICENSE) (section 5 of the

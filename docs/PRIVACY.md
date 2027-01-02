@@ -4,13 +4,19 @@ Keymind watches what you type in order to suggest the rest of a word, so this pa
 
 ## What stays where
 
-- **Nothing leaves your computer.** There is no network code, no telemetry and no update check. The engine listens
-  on `127.0.0.1` only; a client must first send a random secret that is kept in a per-user file (`daemon.json`).
+- **What you type never leaves your computer.** There is no telemetry and no cloud suggestion service. The engine
+  listens on `127.0.0.1` only; a client must first send a random secret that is kept in a per-user file (`daemon.json`).
+- **The only network request is an update check you ask for** (tray menu **Check for updates...**, or
+  `keymind --check-update` / `keymind --update`). It downloads `keymind-update.json` and the installer from
+  `github.com/AzadKshitij/Keymind` releases over HTTPS, verifies the installer against the SHA-256 in the manifest, and
+  sends no information about you or what you type beyond what any HTTPS request to GitHub includes. Closing the
+  prompt or never using those commands makes no request at all.
 - **On disk**, in the data folder (`%LOCALAPPDATA%\Keymind`, `~/Library/Application Support/Keymind`,
   `$XDG_DATA_HOME/keymind`; `KB_DATA_DIR` overrides it):
   - `settings.json`: your choices;
   - the learned-words list: words you finished typing more than once;
-  - `excluded_programs.txt`: programs Keymind must ignore.
+  - `excluded_programs.txt`: programs Keymind must ignore;
+  - `updates/`: a downloaded, SHA-256-verified installer while an update is being applied.
 - **Not on disk:** the text you type. The system-wide module keeps what you typed since it last lost track of the
   text box in memory only, and drops it on a click, arrow key, Enter, a shortcut or a window change.
 

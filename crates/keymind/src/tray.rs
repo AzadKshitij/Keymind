@@ -34,6 +34,8 @@ enum Act {
     OpenWindow,
     /// open the learned-words file in the user's editor
     OpenLearned,
+    /// check GitHub releases for a newer version and offer to install it
+    CheckUpdate,
     /// look at the settings file now (the tray does it by itself every moment while the window is open)
     Poll,
     Quit,
@@ -56,6 +58,7 @@ struct Items {
     status: MenuItem,
     open: MenuItem,
     learned: MenuItem,
+    update: MenuItem,
     large: CheckMenuItem,
     medium: CheckMenuItem,
     small: CheckMenuItem,
@@ -121,6 +124,7 @@ impl App {
             status: item("Starting...", false),
             open: item("Open Keymind", true),
             learned: item("Open learned words", true),
+            update: item("Check for updates...", true),
             large: check("Large model 6.8 MB", true, true),
             medium: check("Medium model 3.5 MB", true, false),
             small: check("Small model 36 KB", true, false),
@@ -136,6 +140,7 @@ impl App {
             &sep(),
             &items.open,
             &items.learned,
+            &items.update,
             &sep(),
             &items.large,
             &items.medium,
@@ -150,6 +155,7 @@ impl App {
         self.ids = vec![
             (items.open.id().clone(), Act::OpenWindow),
             (items.learned.id().clone(), Act::OpenLearned),
+            (items.update.id().clone(), Act::CheckUpdate),
             (items.large.id().clone(), Act::Model(Model::Large)),
             (items.medium.id().clone(), Act::Model(Model::Medium)),
             (items.small.id().clone(), Act::Model(Model::Small)),
@@ -385,6 +391,7 @@ impl App {
                     eprintln!("keymind: could not open {}: {e}", path.display());
                 }
             }
+            Act::CheckUpdate => crate::update::tray_check(),
             Act::Poll => self.poll(),
             Act::Quit => {
                 self.shutdown();

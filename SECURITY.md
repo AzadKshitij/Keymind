@@ -18,9 +18,13 @@ execution through a model file or settings file.
 ## How it is built to be safe
 
 * The engine listens on `127.0.0.1` only, and every client must send a random secret kept in a per-user file.
-* No keystroke leaves the machine; there is no network code and no telemetry.
+* No keystroke leaves the machine; there is no telemetry. The only network use is the update check the user
+  explicitly requests, which fetches a manifest and installer from GitHub over HTTPS and verifies the installer's
+  SHA-256 before running it in silent mode.
 * Password boxes (Win32 password style and UI Automation `IsPassword`) and password managers are excluded, and
   words are learned only from boxes known not to be password boxes.
+* Release artifacts and the update manifest are produced by `.github/workflows/release.yml`; the installer pulls
+  no code at install time and keeps user data separate from program files.
 * Hooks and the engine are removed when you choose Quit.
 
 ## Supported versions

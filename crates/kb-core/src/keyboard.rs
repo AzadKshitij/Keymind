@@ -102,6 +102,13 @@ fn last_word(ctx: &str) -> &str {
     t.rsplit(' ').next().unwrap_or("")
 }
 
+/// replace the final word of `s` (which has no trailing spaces) with `word`
+fn replace_last_word(s: &str, word: &str) -> String {
+    let t = s.trim_end_matches(' ');
+    let cut = t.rfind(' ').map_or(0, |i| i + 1);
+    format!("{}{}", &t[..cut], word)
+}
+
 fn argmax(p: &[f32]) -> usize {
     let mut best = 0;
     for (i, &v) in p.iter().enumerate() {
@@ -550,6 +557,15 @@ impl Keyboard {
     /// to its best-value prefix. Returns options by falling probability; the app's Quick reply already has the
     /// greedy choice, so this path does not run a second greedy rollout.
     pub fn complete_options_only(&mut self, ctx: &str, beam: usize) -> Vec<Opt> {
+        self.complete_options_only_cancellable(ctx, beam, &|| false)
+    }
+
+    /// Like [`Keyboard::complete_options_only`], but stops as soon as `cancel` says the answer is no longer wanted
+    /// (a newer key arrived). The partial work is discarded; the next request reuses the cached prefix.
+    pub fn complete_options_only_cancellable(&mut self, ctx: &str, beam: usize, cancel: &dyn Fn() -> bool) -> Vec<Opt> {
+        if cancel() {
+            return Vec::new();
+        }
         self.sync();
         if Self::no_context(ctx) {
             return Vec::new();
@@ -586,8 +602,8 @@ impl Keyboard {
             probs: softmax(&self.prefix.logits),
         }];
         for _ in 0..=MAX_ANSWER {
-            if live.is_empty() {
-                break;
+            if live.is_empty() || cancel() {
+                return Vec::new();
             }
             // candidates: (parent index, token, chance of the extended prefix)
             let mut cand: Vec<(usize, usize, f64)> = Vec::new();
@@ -617,6 +633,9 @@ impl Keyboard {
             cand.truncate(beam);
             let mut next = Vec::with_capacity(cand.len());
             for (hi, t, chance) in cand {
+                if cancel() {
+                    return Vec::new();
+                }
                 let h = &live[hi];
                 let mut state = h.state.fork(MAX_ANSWER);
                 let lg = self.model.forward(Some(&self.prefix.state), &mut state, &[t as u8], Out::Last);
@@ -697,40 +716,67 @@ impl Keyboard {
 
     // ---- fix ----------------------------------------------------------------------------------------------------
 
-    /// log P(tail | the cached prefix) for each tail, in f32 like the reference
-    fn tails_logp(&self, tails: &[Vec<u8>]) -> Vec<f32> {
+    /// log P(tail | the cached prefix) for one tail, in f32 like the reference
+    fn tail_logp(&self, t: &[u8]) -> f32 {
         let cfg = &self.model.cfg;
         let context = self.context();
         let nb = self.prefix.state.len;
-        let mut res = Vec::with_capacity(tails.len());
-        for t in tails {
-            // every token of the tail is predicted from the logits one position earlier; the last token is never fed
-            let fed = &t[..t.len() - 1];
-            let mut logits = self.prefix.logits.clone();
-            if nb + t.len() <= context {
-                let mut st = State::new(cfg, fed.len().max(1));
-                logits.extend(self.model.forward(Some(&self.prefix.state), &mut st, fed, Out::All));
-            } else {
-                // longer than the context: the reference cuts the front off, so run the cut sequence on its own
-                let mut seq: Vec<u8> = self.prefix.ids.clone();
-                seq.extend_from_slice(t);
-                let seq = &seq[seq.len() - context..];
-                let mut st = State::new(cfg, context);
-                let all = self.model.forward(None, &mut st, seq, Out::All);
-                let v = cfg.vocab;
-                logits = all[(seq.len() - t.len() - 1) * v..(seq.len() - 1) * v].to_vec();
-            }
+        // every token of the tail is predicted from the logits one position earlier; the last token is never fed
+        let fed = &t[..t.len() - 1];
+        let mut logits = self.prefix.logits.clone();
+        if nb + t.len() <= context {
+            let mut st = State::new(cfg, fed.len().max(1));
+            logits.extend(self.model.forward(Some(&self.prefix.state), &mut st, fed, Out::All));
+        } else {
+            // longer than the context: the reference cuts the front off, so run the cut sequence on its own
+            let mut seq: Vec<u8> = self.prefix.ids.clone();
+            seq.extend_from_slice(t);
+            let seq = &seq[seq.len() - context..];
+            let mut st = State::new(cfg, context);
+            let all = self.model.forward(None, &mut st, seq, Out::All);
             let v = cfg.vocab;
-            let mut s = 0f32;
-            for (j, &tk) in t.iter().enumerate() {
-                let lg = &logits[j * v..(j + 1) * v];
-                let m = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-                let z: f32 = lg.iter().map(|x| (x - m).exp()).sum();
-                s += (lg[tk as usize] - m) - z.ln();
-            }
-            res.push(s);
+            logits = all[(seq.len() - t.len() - 1) * v..(seq.len() - 1) * v].to_vec();
         }
-        res
+        let v = cfg.vocab;
+        let mut s = 0f32;
+        for (j, &tk) in t.iter().enumerate() {
+            let lg = &logits[j * v..(j + 1) * v];
+            let m = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let z: f32 = lg.iter().map(|x| (x - m).exp()).sum();
+            s += (lg[tk as usize] - m) - z.ln();
+        }
+        s
+    }
+
+    /// log P(tail | the cached prefix) for each tail. Every tail is independent, so when there is more than one (the
+    /// typed word and its one-edit candidates) they run on different cores. Each tail's arithmetic is unchanged, so
+    /// the answers stay bit-identical to the sequential version.
+    fn tails_logp(&self, tails: &[Vec<u8>]) -> Vec<f32> {
+        let n = tails.len();
+        if n <= 1 {
+            return tails.iter().map(|t| self.tail_logp(t)).collect();
+        }
+        let workers = std::thread::available_parallelism().map_or(1, |p| p.get()).min(n);
+        if workers <= 1 {
+            return tails.iter().map(|t| self.tail_logp(t)).collect();
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let out: Vec<std::sync::Mutex<f32>> = (0..n).map(|_| std::sync::Mutex::new(0.0)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let _ = std::thread::Builder::new().name("kb-fix".into()).spawn_scoped(s, || loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let v = self.tail_logp(&tails[i]);
+                    if let Ok(mut slot) = out[i].lock() {
+                        *slot = v;
+                    }
+                });
+            }
+        });
+        out.into_iter().map(|m| m.into_inner().unwrap_or_else(|mut e| *e.get_mut())).collect()
     }
 
     /// Noisy-channel posterior over {keep the typed word, each listed word one slip away}. None if not applicable.
@@ -747,16 +793,23 @@ impl Keyboard {
         if typed.is_empty() {
             return None;
         }
+        // A rule change that touches only earlier words (usually the first letter of the sentence) must not stop
+        // the last word from being checked by the typo rules or the model; remember it and merge it into the answer.
+        let mut rule_pending: Option<(String, String)> = None;
         if ctx.ends_with(' ') && typed.chars().all(|c| c.is_ascii_alphabetic() || c == '\'') {
             if let Some((typed_span, applied_span)) = self.text_rules.fix_last_word(ctx, complete) {
                 if typed_span != applied_span {
-                    return Some(Fix {
-                        typed: typed_span,
-                        status: FixStatus::Fixed,
-                        source: None,
-                        options: vec![FixRow { word: applied_span.clone(), share: 1.0, logp: 0.0, kind: None, keep: false }],
-                        applied: applied_span,
-                    });
+                    let last = |s: &str| s.trim_end_matches(' ').rsplit(' ').next().unwrap_or("").to_string();
+                    if last(&typed_span) != last(&applied_span) {
+                        return Some(Fix {
+                            typed: typed_span,
+                            status: FixStatus::Fixed,
+                            source: None,
+                            options: vec![FixRow { word: applied_span.clone(), share: 1.0, logp: 0.0, kind: None, keep: false }],
+                            applied: applied_span,
+                        });
+                    }
+                    rule_pending = Some((typed_span, applied_span));
                 }
             }
         }
@@ -778,7 +831,34 @@ impl Keyboard {
         cands.sort();
         cands.dedup();
         if cands.is_empty() {
+            if let Some((t, a)) = rule_pending {
+                return Some(Fix {
+                    typed: t,
+                    status: FixStatus::Fixed,
+                    source: None,
+                    options: vec![FixRow { word: a.clone(), share: 1.0, logp: 0.0, kind: None, keep: false }],
+                    applied: a,
+                });
+            }
             return Some(mk(FixStatus::NoCandidates, None, Vec::new(), typed));
+        }
+        // One listed word one likely slip away and nothing else close: no model pass needed. The misspelt word is not
+        // in the dictionary (that was checked above), so there is nothing to weigh against it except the rare far slip.
+        if cands.len() == 1 {
+            let wc: Vec<char> = cands[0].chars().collect();
+            if let Some(k) = edit_kind(&wc, &low_c).filter(|k| LIKELY.contains(k)) {
+                let word = recase(&cands[0], typed);
+                let decision = match &rule_pending {
+                    Some((_, a)) => replace_last_word(a, &word),
+                    None => word.clone(),
+                };
+                let typed_out = rule_pending.as_ref().map_or_else(|| typed.to_string(), |(t, _)| t.clone());
+                let rows = vec![
+                    FixRow { word: typed.to_string(), share: 0.01, logp: 0.0, kind: None, keep: true },
+                    FixRow { word: word.clone(), share: 0.99, logp: 0.0, kind: Some(k), keep: false },
+                ];
+                return Some(Fix { typed: typed_out, status: FixStatus::Fixed, source: None, options: rows, applied: decision });
+            }
         }
         let ctx_trim_len = ctx.trim_end_matches(' ').chars().count();
         let before: String = ctx.chars().take(ctx_trim_len - typed.chars().count()).collect();
@@ -823,8 +903,26 @@ impl Keyboard {
             }
         }
         let fixed = best != 0 && sh[best] / z >= r.fix_at;
-        let applied = if fixed { recase(&words[best], typed) } else { typed.to_string() };
-        Some(Fix { typed: typed.to_string(), status: if fixed { FixStatus::Fixed } else { FixStatus::Kept }, source: None, options: rows, applied })
+        if fixed {
+            let word = recase(&words[best], typed);
+            match rule_pending {
+                Some((t, a)) => {
+                    let applied = replace_last_word(&a, &word);
+                    Some(Fix { typed: t, status: FixStatus::Fixed, source: None, options: rows, applied })
+                }
+                None => Some(Fix { typed: typed.to_string(), status: FixStatus::Fixed, source: None, options: rows, applied: word }),
+            }
+        } else if let Some((t, a)) = rule_pending {
+            Some(Fix {
+                typed: t,
+                status: FixStatus::Fixed,
+                source: None,
+                options: vec![FixRow { word: a.clone(), share: 1.0, logp: 0.0, kind: None, keep: false }],
+                applied: a,
+            })
+        } else {
+            Some(Fix { typed: typed.to_string(), status: FixStatus::Kept, source: None, options: rows, applied: typed.to_string() })
+        }
     }
 
     /// The word to type instead of the last word of `ctx` (or the word itself).

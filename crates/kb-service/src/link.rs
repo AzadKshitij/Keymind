@@ -101,15 +101,23 @@ impl Link {
     pub fn send(&self, job: Job) {
         match &self.kind {
             Kind::Local { tx, sink } => {
-                if let Job::Suggest { seq, .. } | Job::Cancel { seq } = &job {
-                    sink.latest.store(*seq, Ordering::Relaxed);
+                if let Job::Suggest { seq, .. } | Job::SuggestQuick { seq, .. } | Job::Cancel { seq } = &job {
+                    sink.latest.fetch_max(*seq, Ordering::Relaxed);
+                } else if let Job::Fix { seq, .. } = &job {
+                    if *seq > 0 {
+                        sink.latest.fetch_max(*seq, Ordering::Relaxed);
+                    }
                 }
                 let s: Arc<dyn Sink> = sink.clone();
                 let _ = tx.send((s, job));
             }
             Kind::Remote { writer, latest, .. } => {
-                if let Job::Suggest { seq, .. } | Job::Cancel { seq } = &job {
-                    latest.store(*seq, Ordering::Relaxed);
+                if let Job::Suggest { seq, .. } | Job::SuggestQuick { seq, .. } | Job::Cancel { seq } = &job {
+                    latest.fetch_max(*seq, Ordering::Relaxed);
+                } else if let Job::Fix { seq, .. } = &job {
+                    if *seq > 0 {
+                        latest.fetch_max(*seq, Ordering::Relaxed);
+                    }
                 }
                 let Ok(mut line) = serde_json::to_string(&job) else { return };
                 line.push('\n');

@@ -98,7 +98,7 @@ fn a_client_gets_suggestions_corrections_and_learning_over_the_socket() {
         _ => unreachable!(),
     }
     // autocorrect
-    link.send(Job::Fix { ctx: "I will be there tomorow ".into(), complete: true });
+    link.send(Job::Fix { ctx: "I will be there tomorow ".into(), complete: true, seq: 0 });
     match wait_for(&link, "a fix", |r| matches!(r, Reply::Fixed { .. })) {
         Reply::Fixed { fix: Some(f), .. } => assert!(f.fixed && f.applied == "tomorrow", "{f:?}"),
         r => panic!("{r:?}"),
@@ -281,4 +281,47 @@ fn the_host_runs_the_engine_inside_this_process_and_leaves_nothing_behind() {
     host.stop();
     assert!(paths::read_discovery().is_none(), "the discovery note is removed");
     assert!(kb_service::link::connect_once().is_err(), "nobody is listening any more");
+}
+
+#[test]
+fn quick_suggestions_never_compute_or_send_alternatives() {
+    let _s = Scene::new("quick");
+    let (_, _, _engine) = start_in_process(Which::K5);
+    let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
+    open(&link);
+    link.send(Job::SuggestQuick { seq: 1, ctx: "see you tomo".into(), words: false });
+    match wait_for(&link, "a quick suggestion", |r| matches!(r, Reply::Quick { seq: 1, .. })) {
+        Reply::Quick { complete, .. } => assert_eq!(complete.as_deref(), Some("rrow")),
+        _ => unreachable!(),
+    }
+    // and no alternatives follow after a pause: the typing path never pays for the beam search
+    assert!(link.recv_timeout(Duration::from_millis(250)).is_none(), "unexpected reply after a quick suggestion");
+}
+
+#[test]
+fn a_fix_the_user_already_typed_past_is_answered_cheaply_and_not_applied() {
+    let _s = Scene::new("stale_fix");
+    let (_, _, _engine) = start_in_process(Which::K5);
+    let link = Link::remote(no_wake(), RemoteOptions { start_if_missing: false, daemon_path: None });
+    open(&link);
+    link.send(Job::SuggestQuick { seq: 5, ctx: "I will be there direcly ".into(), words: false });
+    wait_for(&link, "the space suggestion", |r| matches!(r, Reply::Quick { seq: 5, .. }));
+    link.send(Job::Fix { ctx: "I will be there direcly ".into(), complete: true, seq: 4 });
+    match wait_for(&link, "the stale fix", |r| matches!(r, Reply::Fixed { .. })) {
+        Reply::Fixed { fix: Some(f), ms, .. } => {
+            assert!(!f.fixed, "a fix behind a newer request must not be applied");
+            assert_eq!(f.typed, "direcly");
+            assert_eq!(f.applied, "direcly");
+            assert_eq!(ms, 0.0);
+        }
+        r => panic!("{r:?}"),
+    }
+    link.send(Job::Fix { ctx: "I will be there direcly ".into(), complete: true, seq: 5 });
+    match wait_for(&link, "the current fix", |r| matches!(r, Reply::Fixed { .. })) {
+        Reply::Fixed { fix: Some(f), ms, .. } => {
+            assert!(f.fixed && f.applied == "directly", "{f:?}");
+            assert!(ms < 50.0, "the unique-candidate fix should not run the model: {ms:.1} ms");
+        }
+        r => panic!("{r:?}"),
+    }
 }
